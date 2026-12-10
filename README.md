@@ -1,1 +1,54 @@
-Experimental version of Apache Jena TDB using RocksDB as the storage.
+# TDB3
+
+Experimental [Apache Jena](https://jena.apache.org/) TDB storage on [RocksDB](https://rocksdb.org/).
+
+A TDB3 dataset is a TDB2 dataset (`DatasetGraphTDB`) in which the B+Trees and node
+files are replaced by RocksDB column families. Everything above the storage layer
+is TDB2 itself: the query engine working on NodeIds, graph views, prefixes, the
+node cache and the inlining of values.
+
+Requires Java 21. Built against Jena 6.3.0 and RocksDB 11.14.0.
+
+## Usage
+
+```java
+Dataset dataset = TDB3Factory.connectDataset("/path/to/DB");
+Txn.executeWrite(dataset, () -> RDFDataMgr.read(dataset, "data.trig"));
+Txn.executeRead(dataset, () -> {
+    try ( QueryExecution qExec = QueryExecution.dataset(dataset).query("SELECT * { ?s ?p ?o } LIMIT 10").build() ) {
+        ResultSetFormatter.out(qExec.execSelect());
+    }
+});
+TDB3Factory.release(dataset);
+```
+
+`TDB3Factory.createDataset()` gives an in-memory dataset.
+
+## Design
+
+| Class | Role |
+|---|---|
+| `TDB3Factory` | Connect to, create and release datasets. |
+| `store.TDB3StorageBuilder` | Assembles the TDB2 dataset structure over RocksDB. |
+| `store.RocksDatabase` | The open database: column families and native resources. |
+| `store.RocksTransactions` | Gives each DBOE transaction its `RocksTxn`. |
+| `store.RocksTxn` | The storage view of one transaction. |
+| `store.RocksRangeIndex` | A DBOE `RangeIndex` in a column family; used for every tuple index. |
+| `store.RocksNodeTable` | NodeId to RDF term, in a column family. |
+
+Transactions are the same as TDB2 from the outside: multiple readers and a single
+writer, serializable. A reader reads a RocksDB snapshot. A writer collects its
+changes in an indexed write batch, which it reads through and which is applied
+atomically, and synced to disk, at commit. RocksDB's write-ahead log provides
+durability and recovery, so the DBOE journal is not used.
+
+Column families: one per tuple index (`SPO`, `POS`, `OSP`, `GSPO`, ..., `GPU`),
+and two per node table (`nodes`: term hash to NodeId; `nodes-data`: NodeId to term;
+likewise `prefixes`).
+
+## Limitations
+
+- A write transaction is held in memory until it commits, so a bulk load has to be
+  split into transactions of bounded size. There is no bulk loader yet.
+- No assembler, no Fuseki integration and no command line tools yet.
+- The on-disk format is not stable.
