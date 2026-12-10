@@ -14,6 +14,7 @@
  * See the NOTICE file distributed with this work for additional
  * information regarding copyright ownership.
  */
+
 package org.seaborne.tdb3.store;
 
 import java.nio.ByteBuffer;
@@ -74,10 +75,7 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
         this.upper = upper;
         this.withValues = withValues;
         this.mapper = mapper;
-        if ( lower == null )
-            cursor.iterator().seekToFirst();
-        else
-            cursor.iterator().seek(lower);
+        cursor.seek(lower);
         this.changes = changes == null ? null : range(changes, lower, upper).entrySet().iterator();
     }
 
@@ -109,7 +107,7 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
             }
             int c = stored == null ? 1 : change == null ? -1 : compareUnsigned(stored, change.getKey());
             if ( c < 0 ) {
-                slot = mapper.map(stored, withValues ? cursor.iterator().value() : null);
+                slot = mapper.map(stored, withValues ? cursor.value() : null);
                 nextStored();
                 return true;
             }
@@ -139,7 +137,7 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
     }
 
     private void nextStored() {
-        cursor.iterator().next();
+        cursor.next();
         storedKey = null;
     }
 
