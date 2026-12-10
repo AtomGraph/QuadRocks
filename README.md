@@ -36,7 +36,7 @@ AtomGraph; the commits say so. What that means for trusting it:
 
     mvn install
 
-gives `com.atomgraph:tdb3:0.1.0` in the local Maven repository. It is not published to Maven Central.
+installs `com.atomgraph:tdb3` in the local Maven repository; the latest tagged version is 0.1.0. It is not published to Maven Central.
 
 ## Usage
 
