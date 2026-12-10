@@ -37,9 +37,9 @@ TDB3Factory.release(dataset);
 | `store.RocksNodeTable` | NodeId to RDF term, in a column family. |
 
 Transactions are the same as TDB2 from the outside: multiple readers and a single
-writer, serializable. A reader reads a RocksDB snapshot. A writer collects its
-changes in an indexed write batch, which it reads through and which is applied
-atomically, and synced to disk, at commit. RocksDB's write-ahead log provides
+writer, serializable. A reader reads a RocksDB snapshot. A writer keeps its
+changes in memory in key order, reads through them, and applies them
+atomically, synced to disk, at commit. RocksDB's write-ahead log provides
 durability and recovery, so the DBOE journal is not used.
 
 Column families: one per tuple index (`SPO`, `POS`, `OSP`, `GSPO`, ..., `GPU`),
@@ -56,6 +56,15 @@ likewise `prefixes`).
   The manifests and data are unpacked from the Jena source release during the build.
   18 of the 685 evaluation tests are excluded, listed in `TestScripts`: TDB2 gives the same
   non-standard results for them (values are stored in canonical form; no empty named graphs).
+
+## Benchmark
+
+`org.seaborne.tdb3.bench.Benchmark` (in the test sources) loads the same generated data into
+TDB2 and TDB3 and times the same queries on both:
+
+    mvn -q test-compile dependency:build-classpath -Dmdep.outputFile=target/cp.txt -Dmdep.includeScope=test
+    java --enable-native-access=ALL-UNNAMED -Xmx8g -cp target/classes:target/test-classes:$(cat target/cp.txt) \
+        org.seaborne.tdb3.bench.Benchmark 200000 /tmp/bench
 
 ## Limitations
 
