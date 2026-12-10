@@ -42,6 +42,8 @@ import org.apache.jena.sparql.exec.QueryExec;
 import org.apache.jena.sparql.exec.RowSetOps;
 import org.apache.jena.system.Txn;
 import org.apache.jena.tdb2.DatabaseMgr;
+import org.apache.jena.tdb2.loader.DataLoader;
+import org.apache.jena.tdb2.loader.LoaderFactory;
 import org.apache.jena.vocabulary.RDF;
 import org.seaborne.tdb3.TDB3Factory;
 import org.seaborne.tdb3.TDB3Loader;
@@ -58,16 +60,21 @@ import org.seaborne.tdb3.TDB3Loader;
  * disk under the directory, loaded in transactions of the same size, and
  * queried in the same JVM.
  * <p>
+ * After loading, each store is put in its best state for queries: TDB2 is
+ * compacted, and TDB3 is compacted.
+ * <p>
  * Each query form is run as a batch with different parameters; a batch is run
- * {@value #WARMUPS} times to warm up and then {@value #RUNS} times, and the
- * median time is reported.
+ * 3 times to warm up and then 7 times, and the median time is reported. The
+ * system properties {@code bench.warmups}, {@code bench.runs} and
+ * {@code bench.batch} (triples per load transaction, default 100,000) change that.
  */
 public class Benchmark {
 
     private static final String NS = "http://example/";
-    private static final int LOAD_BATCH = 100_000;
-    private static final int WARMUPS = 3;
-    private static final int RUNS = 7;
+    /** Triples per transaction when loading in ordinary transactions. */
+    private static final int LOAD_BATCH = Integer.getInteger("bench.batch", 100_000);
+    private static final int WARMUPS = Integer.getInteger("bench.warmups", 3);
+    private static final int RUNS = Integer.getInteger("bench.runs", 7);
 
     // ---- Data
 
@@ -133,6 +140,19 @@ public class Benchmark {
         for ( int i = 0; i < products; i++ )
             productTriples(i, products, random).forEach(triple -> { loader.triple(triple); count[0]++; });
         loader.finish();
+        return count[0];
+    }
+
+    /** Load the generated data with the TDB2 bulk loader (the one {@code tdb2.tdbloader} uses by default). */
+    private static long bulkLoadTDB2(DatasetGraph dsg, int products) {
+        Random random = new Random(42);
+        long[] count = { 0 };
+        DataLoader loader = LoaderFactory.phasedLoader(dsg, (format, args) -> {});
+        loader.startBulk();
+        StreamRDF stream = loader.stream();
+        for ( int i = 0; i < products; i++ )
+            productTriples(i, products, random).forEach(triple -> { stream.triple(triple); count[0]++; });
+        loader.finishBulk();
         return count[0];
     }
 
@@ -212,7 +232,8 @@ public class Benchmark {
         String only = args.length > 2 ? args[2] : null;
         String queryPrefix = args.length > 3 ? args[3] : "";
         List<Store> stores = Stream.of(
-            new Store("TDB2", DatabaseMgr::connectDatasetGraph, Benchmark::load, dsg -> {}),
+            new Store("TDB2", DatabaseMgr::connectDatasetGraph, Benchmark::load, dsg -> DatabaseMgr.compact(dsg, true)),
+            new Store("TDB2-bulk", DatabaseMgr::connectDatasetGraph, Benchmark::bulkLoadTDB2, dsg -> {}),
             new Store("TDB3", TDB3Factory::connectDatasetGraph, Benchmark::load, TDB3Factory::compact),
             new Store("TDB3-bulk", TDB3Factory::connectDatasetGraph, Benchmark::bulkLoad, TDB3Factory::compact))
             .filter(store -> only == null || only.equals(store.name)).toList();
@@ -241,22 +262,19 @@ public class Benchmark {
             results.put(store.name, timings);
         }
 
-        if ( only != null ) {
-            results.get(only).forEach((name, timing) -> System.out.printf("%s: %.1f ms%n", name, timing.medianMillis));
-            System.exit(0);
-        }
         System.out.println();
-        System.out.println("| Query | Queries per batch | Rows | TDB2 (ms) | TDB3 (ms) | TDB3 / TDB2 | TDB3-bulk (ms) |");
-        System.out.println("|---|---|---|---|---|---|---|");
+        System.out.println("| Query | Queries per batch | Rows | " + String.join(" (ms) | ", results.keySet()) + " (ms) |");
+        System.out.println("|---|---|---|" + "---|".repeat(results.size()));
         for ( QueryForm form : queryForms(products) ) {
-            Timing tdb2 = results.get("TDB2").get(form.name), tdb3 = results.get("TDB3").get(form.name);
-            if ( tdb2.rows != tdb3.rows )
-                throw new IllegalStateException(form.name + ": TDB2 and TDB3 disagree: " + tdb2.rows + " and " + tdb3.rows);
-            Timing bulk = results.get("TDB3-bulk").get(form.name);
-            if ( bulk.rows != tdb3.rows )
-                throw new IllegalStateException(form.name + ": bulk loaded TDB3 disagrees: " + bulk.rows + " and " + tdb3.rows);
-            System.out.printf("| %s | %,d | %,d | %.1f | %.1f | %.2f | %.1f |%n", form.name, form.batch, tdb2.rows,
-                              tdb2.medianMillis, tdb3.medianMillis, tdb3.medianMillis / tdb2.medianMillis, bulk.medianMillis);
+            List<Timing> timings = results.values().stream().map(r -> r.get(form.name)).filter(t -> t != null).toList();
+            if ( timings.isEmpty() )
+                continue;
+            long rows = timings.get(0).rows;
+            if ( timings.stream().anyMatch(t -> t.rows != rows) )
+                throw new IllegalStateException(form.name + ": the stores disagree on the number of rows");
+            StringBuilder line = new StringBuilder(String.format("| %s | %,d | %,d |", form.name, form.batch, rows));
+            timings.forEach(t -> line.append(String.format(" %.1f |", t.medianMillis)));
+            System.out.println(line);
         }
         System.exit(0);
     }
