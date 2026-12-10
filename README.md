@@ -116,7 +116,8 @@ Measured against TDB2 on generated data; details, method and everything that was
 | Lookups and selective queries | Level (within 25% either way) |
 | Large joins whose input is in index order | 1.8 - 2.5 times faster |
 | Queries that read a whole index | About 2 times slower |
-| Bulk load | About the same (214,000 against 231,000 triples/s for 26 million triples) |
+| Bulk load | About the same with enough memory (316,000 against 345,000 triples/s); 18 times faster when memory is short |
+| Data three times the size of the memory for caches | 4 - 75 times faster on queries that probe indexes at random; still 2 times slower on whole-index scans |
 | Load in ordinary transactions | Faster, and the only one of the two that stays small on disk without compaction |
 | Size on disk | 3.3 - 3.6 times smaller than a compacted TDB2 database |
 | Memory for the same work | About 1 GB less at 26 million triples |

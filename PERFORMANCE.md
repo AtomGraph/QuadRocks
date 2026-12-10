@@ -102,6 +102,40 @@ scans about twice as slow in TDB3, the large joins faster in TDB3 (Q8 by 2.5 tim
 4.35 GB did not fit in the roughly 2.5 GB left for file caches, but on a fast SSD and with these
 queries that did not hurt it much. TDB3 needed 1 GB less memory for the same work.
 
+### 2.5 GB container, 1 GB heap
+
+The same data and method with less memory: about 1.5 GB is left for file caches, a third of
+TDB2's files and a little more than all of TDB3's.
+
+| | TDB2 | TDB3 |
+|---|---|---|
+| Load, triples/s | 18,894 | 350,725 |
+| Load time | 23 minutes | 74 seconds |
+| Size on disk | 4,351 MB | 1,302 MB |
+
+| Query | TDB2 (ms) | TDB3 (ms) | TDB3 / TDB2 |
+|---|---|---|---|
+| Q1 product by subject | 81.8 | 90.4 | 1.11 |
+| Q2 products of a producer | 6774.4 | 128.9 | 0.019 |
+| Q3 star join, filter, top 10 | 45418.2 | 601.0 | 0.013 |
+| Q4 reviews of a person, 3 hops | 3860.3 | 108.2 | 0.028 |
+| Q5 optional offers of a vendor | 27952.5 | 2739.5 | 0.098 |
+| Q6 count all triples | 2363.3 | 5336.0 | 2.26 |
+| Q7 count prices under 100 | 446.5 | 928.0 | 2.08 |
+| Q8 average rating by producer | 11560.3 | 2621.7 | 0.23 |
+| Q9 distinct predicates | 8730.2 | 12370.1 | 1.42 |
+
+This is where the two part. TDB3's times are those of the 4 GB run, except Q5, which is 2.7
+times slower. TDB2 is unchanged where it reads an index from end to end (Q6, Q7, Q9) and on the
+repeated small lookups of Q1, and between 4 and 75 times slower than TDB3 on everything that
+probes indexes at random: its pages no longer fit in memory and each probe may read from disk.
+Its bulk load slowed twelve-fold for the same reason. Both stores hit the memory limit; neither
+was killed for it.
+
+One difference from the 4 GB run: by the time the TDB3 half of this run started, the bulk loader
+had been changed to sort each batch once (see "What made a difference"), which is why it loads
+faster here than with more memory. The query times do not depend on how the data was loaded.
+
 ### Loading 26 million triples in ordinary transactions
 
 TDB3 loaded them in 130 transactions of 200,000 triples at 199,640 triples/s into 1,388 MB, in
@@ -153,6 +187,7 @@ In the order the changes were made; Q6 and Q8 are the scan and join queries abov
 | Identity maps for anything keyed by `ColumnFamilyHandle` | Its `hashCode` is a native call. With the previous change: Q8 1130 - 1200 ms, Q2 179 to 123 ms. |
 | Step and read keys through the RocksDB C API with the foreign function interface | 100 to 67 ns per entry. Q6 1040 ms, Q7 164 to 141 ms. |
 | PSO index, and cursors that stay where a scan left them | Q8 563 ms. See below. |
+| Bulk loader: entries wait unsorted and each batch is sorted once, in parallel for each index, instead of being kept sorted as they arrive | Bulk load of 5.2 million triples 185,000 - 209,000 to 316,000 triples/s (TDB2's bulk loader in the same run: 345,000). 26 million in the 2.5 GB container: 351,000. |
 
 **Joins as merges.** TDB joins by taking each solution so far and probing an index for the next
 pattern. With a B+Tree a probe is cheap. With RocksDB a probe is a seek, unless the cursor is
@@ -176,9 +211,9 @@ order through PSO where it was scanned through POS before; I have not looked int
   `ignore_range_deletions`, `pin_data`, no checksum verification, reading at a snapshot or not.
 - Memory-mapped reads of uncompressed tables were much slower (seek 2.3 us, get 82 us).
 - `keyExists`, and `get` into a reused buffer, cost the same as `get`.
-- The bulk loader is at most 10 - 20% faster than ordinary transactions at this size. Once the
-  write batch was gone the commit was no longer the bottleneck; term handling and the sorted
-  maps are. Its use is that it loads any amount of data in bounded memory.
+- Writing a bulk load as sorted files instead of through the write-ahead log and the memtable
+  gained only 10 - 20% by itself: once the write batch was gone the commit was not the
+  bottleneck, keeping the entries sorted was. Sorting each batch once is what made the loader fast.
 
 ## What was found out about TDB2
 

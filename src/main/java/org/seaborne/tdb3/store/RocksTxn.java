@@ -20,12 +20,14 @@ package org.seaborne.tdb3.store;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Set;
 import java.util.concurrent.ConcurrentSkipListMap;
 
 import org.apache.jena.atlas.lib.Bytes;
@@ -323,6 +325,12 @@ public abstract class RocksTxn implements AutoCloseable {
 
         private boolean byIngest = false;
 
+        // Bulk loading: entries that have been put and not yet looked at, per column family, in the
+        // order they were put. An index is only written during a load, so its entries can wait here
+        // and be sorted once, at commit, which costs much less than keeping them sorted as they
+        // arrive. Anything that looks at a column family's changes moves its entries into "changes" first.
+        private final Map<ColumnFamilyHandle, List<Map.Entry<byte[], byte[]>>> unsorted = new IdentityHashMap<>();
+
         Write(RocksDatabase database) {
             super(database);
         }
@@ -339,7 +347,18 @@ public abstract class RocksTxn implements AutoCloseable {
 
         @Override
         NavigableMap<byte[], byte[]> changes(ColumnFamilyHandle cf) {
+            sort(cf);
             return changes.get(cf);
+        }
+
+        /** Move the entries of a column family that are waiting unsorted into its sorted changes. */
+        private void sort(ColumnFamilyHandle cf) {
+            List<Map.Entry<byte[], byte[]>> waiting = unsorted.get(cf);
+            if ( waiting == null || waiting.isEmpty() )
+                return;
+            NavigableMap<byte[], byte[]> sorted = changesForUpdate(cf);
+            waiting.forEach(entry -> sorted.put(entry.getKey(), entry.getValue()));
+            waiting.clear();
         }
 
         private NavigableMap<byte[], byte[]> changesForUpdate(ColumnFamilyHandle cf) {
@@ -350,7 +369,7 @@ public abstract class RocksTxn implements AutoCloseable {
         @Override
         public byte[] get(ColumnFamilyHandle cf, byte[] key) {
             checkOpen();
-            NavigableMap<byte[], byte[]> changed = changes.get(cf);
+            NavigableMap<byte[], byte[]> changed = changes(cf);
             byte[] value = changed == null ? null : changed.get(key);
             if ( value != null )
                 return value == DELETED ? null : value;
@@ -361,11 +380,18 @@ public abstract class RocksTxn implements AutoCloseable {
 
         @Override
         public void put(ColumnFamilyHandle cf, byte[] key, byte[] value) {
-            changesForUpdate(cf).put(key, value == null ? NO_VALUE : value);
+            if ( value == null )
+                value = NO_VALUE;
+            if ( byIngest ) {
+                checkOpen();
+                unsorted.computeIfAbsent(cf, x -> new ArrayList<>()).add(Map.entry(key, value));
+            } else
+                changesForUpdate(cf).put(key, value);
         }
 
         @Override
         public void delete(ColumnFamilyHandle cf, byte[] key) {
+            sort(cf);
             changesForUpdate(cf).put(key, DELETED);
         }
 
@@ -383,8 +409,10 @@ public abstract class RocksTxn implements AutoCloseable {
             checkOpen();
             if ( byIngest ) {
                 // The files are independent of each other, so they are written in parallel.
-                changes.entrySet().parallelStream().forEach(changed ->
-                    database.ingest(changed.getKey(), changed.getValue().entrySet(), DELETED));
+                Set<ColumnFamilyHandle> changed = Collections.newSetFromMap(new IdentityHashMap<>());
+                changed.addAll(changes.keySet());
+                changed.addAll(unsorted.keySet());
+                changed.parallelStream().forEach(cf -> database.ingest(cf, sortedChanges(cf), DELETED));
                 return;
             }
             try ( WriteBatch batch = new WriteBatch() ) {
@@ -401,9 +429,35 @@ public abstract class RocksTxn implements AutoCloseable {
             } catch (RocksDBException ex) { throw TDB3Exception.wrap(ex); }
         }
 
+        /** All the changes to a column family, in key order. Not to be called concurrently for one column family. */
+        private Iterable<Map.Entry<byte[], byte[]>> sortedChanges(ColumnFamilyHandle cf) {
+            List<Map.Entry<byte[], byte[]>> waiting = unsorted.get(cf);
+            NavigableMap<byte[], byte[]> sorted = changes.get(cf);
+            if ( waiting == null || waiting.isEmpty() )
+                return sorted == null ? List.of() : sorted.entrySet();
+            if ( sorted != null && ! sorted.isEmpty() ) {
+                // Some of each: the map takes the rest. It is a concurrent map, and each column family has its own.
+                waiting.forEach(entry -> sorted.put(entry.getKey(), entry.getValue()));
+                waiting.clear();
+                return sorted.entrySet();
+            }
+            // Only unsorted entries, as for an index during a load: sort them once.
+            @SuppressWarnings("unchecked")
+            Map.Entry<byte[], byte[]>[] entries = waiting.toArray(new Map.Entry[0]);
+            waiting.clear();
+            // A stable sort: of entries with the same key, the last one put is the last.
+            Arrays.parallelSort(entries, (a, b) -> Arrays.compareUnsigned(a.getKey(), b.getKey()));
+            List<Map.Entry<byte[], byte[]>> distinct = new ArrayList<>(entries.length);
+            for ( int i = 0; i < entries.length; i++ )
+                if ( i + 1 == entries.length || ! Arrays.equals(entries[i].getKey(), entries[i + 1].getKey()) )
+                    distinct.add(entries[i]);
+            return distinct;
+        }
+
         @Override
         protected void releaseResources() {
             changes.clear();
+            unsorted.clear();
         }
     }
 }

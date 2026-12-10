@@ -17,6 +17,7 @@
 package org.seaborne.tdb3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,6 +30,7 @@ import org.apache.jena.dboe.sys.Names;
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.graph.Triple;
+import org.apache.jena.query.TxnType;
 import org.apache.jena.riot.system.StreamRDF;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.Quad;
@@ -38,6 +40,7 @@ import org.apache.jena.sparql.sse.SSE;
 import org.apache.jena.system.Txn;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.seaborne.tdb3.store.RocksTransactions;
 
 public class TestTDB3Loader {
 
@@ -104,6 +107,56 @@ public class TestTDB3Loader {
             });
         } finally {
             TDB3Factory.release(dsg2);
+        }
+    }
+
+    @Test
+    public void repeatedTriplesInOneBatch() {
+        DatasetGraph dsg = TDB3Factory.createDatasetGraph();
+        try {
+            StreamRDF loader = TDB3Loader.stream(dsg);
+            loader.start();
+            // Each of 1000 triples, three times over.
+            for ( int i = 0; i < 3000; i++ )
+                loader.triple(Triple.create(subject(i % 1000), p, subject((i % 1000) % 7)));
+            loader.finish();
+            assertEquals(1000, count(dsg, "SELECT * { ?s ?p ?o }"));
+            assertEquals(7, count(dsg, "SELECT DISTINCT ?o { ?s ?p ?o }"));
+        } finally {
+            TDB3Factory.release(dsg);
+        }
+    }
+
+    /** A transaction that commits as a bulk load does still sees and can change what it has written. */
+    @Test
+    public void bulkTransactionReadsItsOwnWrites() {
+        DatasetGraph dsg = TDB3Factory.createDatasetGraph();
+        try {
+            Txn.executeWrite(dsg, () -> dsg.add(SSE.parseQuad("(_ :s0 :p 0)")));
+            dsg.begin(TxnType.WRITE);
+            RocksTransactions.of(dsg).current().commitByIngest();
+            for ( int i = 1; i <= 100; i++ )
+                dsg.add(Quad.defaultGraphIRI, subject(i), p, SSE.parseNode(Integer.toString(i)));
+            assertEquals(101, Iter.count(dsg.find()));
+            assertTrue(dsg.contains(Quad.defaultGraphIRI, subject(50), p, SSE.parseNode("50")));
+            dsg.delete(Quad.defaultGraphIRI, subject(50), p, SSE.parseNode("50"));
+            dsg.delete(SSE.parseQuad("(_ :s0 :p 0)"));
+            dsg.add(Quad.defaultGraphIRI, subject(101), p, SSE.parseNode("101"));
+            assertEquals(100, Iter.count(dsg.find()));
+            // And again after more writes, some of them to keys already written.
+            dsg.add(Quad.defaultGraphIRI, subject(101), p, SSE.parseNode("101"));
+            dsg.add(Quad.defaultGraphIRI, subject(50), p, SSE.parseNode("50"));
+            assertEquals(101, Iter.count(dsg.find()));
+            dsg.commit();
+            dsg.end();
+            Txn.executeRead(dsg, () -> {
+                assertEquals(101, Iter.count(dsg.find()));
+                assertFalse(dsg.contains(SSE.parseQuad("(_ :s0 :p 0)")));
+                assertTrue(dsg.contains(Quad.defaultGraphIRI, subject(50), p, SSE.parseNode("50")));
+            });
+            assertEquals(1, count(dsg, "PREFIX : <http://example/> SELECT * { ?s :p 101 }"));
+        } finally {
+            TDB3Factory.release(dsg);
         }
     }
 
