@@ -276,7 +276,10 @@ So the index and filter blocks are now kept in memory outside the cache (about 1
 stored key), and the cache is by default a third of the memory that the Java heap can not take, at
 least 512 MB; `-Dtdb3.blockCacheSize=<bytes>` sets it. It is one cache for all the databases of a
 JVM. The limited-memory and LTLOD measurements above were made before this, with 512 MB, which
-was less than the data in both. Partitioned index and filter blocks, the other way to make a
+was less than the data in both. It made no difference to LTLOD, though: run again with the new
+settings (a cache of 14.7 GB on this machine), the 53 queries took 62.0 s in total against 61.3 s
+before, each within 13% of its earlier time. Those queries were not short of cache. The limited-memory
+runs have not been repeated. Partitioned index and filter blocks, the other way to make a
 small cache tolerable, cost 20 - 35% on point lookups when the cache is ample (2,150 against
 1,780 ns present, 580 against 420 ns absent) and were not kept.
 
