@@ -1,11 +1,7 @@
 /*
- * Licensed to the Apache Software Foundation (ASF) under one
- * or more contributor license agreements.  See the NOTICE file
- * distributed with this work for additional information
- * regarding copyright ownership.  The ASF licenses this file
- * to you under the Apache License, Version 2.0 (the
- * "License"); you may not use this file except in compliance
- * with the License.  You may obtain a copy of the License at
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
  *
@@ -14,16 +10,23 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * See the NOTICE file distributed with this work for additional
+ * information regarding copyright ownership.
  */
 
 package org.seaborne.tdb3;
 
-import org.apache.jena.dboe.DBOpEnvException;
+import org.apache.jena.tdb2.TDBException;
+import org.rocksdb.RocksDBException;
 
-public class TDB3Exception extends DBOpEnvException
-{
-    public TDB3Exception()                          { super(); }
+/** A failure in TDB3 or in the underlying RocksDB database. */
+public class TDB3Exception extends TDBException {
     public TDB3Exception(String msg)                { super(msg); }
-    public TDB3Exception(Throwable th)              { super(th); }
     public TDB3Exception(String msg, Throwable th)  { super(msg, th); }
+
+    /** Convert a checked RocksDB failure into a {@code TDB3Exception}. */
+    public static TDB3Exception wrap(RocksDBException ex) {
+        return new TDB3Exception("RocksDB: " + ex.getMessage(), ex);
+    }
 }
