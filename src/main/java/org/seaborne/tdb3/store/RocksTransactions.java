@@ -24,6 +24,8 @@ import org.apache.jena.dboe.transaction.txn.TransactionException;
 import org.apache.jena.dboe.transaction.txn.TransactionalComponentLifecycle;
 import org.apache.jena.dboe.transaction.txn.TxnId;
 import org.apache.jena.query.ReadWrite;
+import org.apache.jena.sparql.core.DatasetGraph;
+import org.apache.jena.sparql.util.Symbol;
 import org.rocksdb.WriteOptions;
 
 /**
@@ -47,6 +49,18 @@ public final class RocksTransactions extends TransactionalComponentLifecycle<Roc
         this.database = database;
     }
 
+    private static final Symbol symTransactions = Symbol.create("http://jena.apache.org/TDB3#transactions");
+
+    /** The storage transactions of a TDB3 dataset, or null if {@code dataset} is not a TDB3 dataset. */
+    public static RocksTransactions of(DatasetGraph dataset) {
+        return dataset.getContext().get(symTransactions);
+    }
+
+    /** Record this as the storage of {@code dataset}. */
+    void attachTo(DatasetGraph dataset) {
+        dataset.getContext().set(symTransactions, this);
+    }
+
     public RocksDatabase getDatabase() {
         return database;
     }
@@ -61,7 +75,7 @@ public final class RocksTransactions extends TransactionalComponentLifecycle<Roc
 
     @Override
     protected RocksTxn _begin(ReadWrite readWrite, TxnId txnId) {
-        return readWrite == ReadWrite.WRITE ? RocksTxn.write(database.db()) : RocksTxn.read(database.db());
+        return readWrite == ReadWrite.WRITE ? RocksTxn.write(database) : RocksTxn.read(database);
     }
 
     @Override
@@ -70,7 +84,7 @@ public final class RocksTransactions extends TransactionalComponentLifecycle<Roc
         // committed since this transaction began, or it asked for "read committed".
         // Either way the transaction continues from the latest committed state.
         readTxn.close();
-        return RocksTxn.write(database.db());
+        return RocksTxn.write(database);
     }
 
     @Override

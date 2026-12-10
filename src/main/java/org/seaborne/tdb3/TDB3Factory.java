@@ -21,10 +21,14 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.jena.dboe.base.file.Location;
+import org.apache.jena.dboe.sys.Names;
 import org.apache.jena.query.Dataset;
 import org.apache.jena.query.DatasetFactory;
 import org.apache.jena.sparql.core.DatasetGraph;
+import org.apache.jena.system.Txn;
 import org.apache.jena.tdb2.params.StoreParams;
+import org.apache.jena.tdb2.solver.stats.Stats;
+import org.apache.jena.tdb2.solver.stats.StatsResults;
 import org.apache.jena.tdb2.store.DatasetGraphTDB;
 import org.seaborne.tdb3.store.RocksDatabase;
 import org.seaborne.tdb3.store.TDB3StorageBuilder;
@@ -94,6 +98,22 @@ public final class TDB3Factory {
     /** Compact the stored data of a TDB3 dataset. This blocks until the compaction has finished. */
     public static void compact(DatasetGraph dataset) {
         requireDatabase(dataset).compact();
+    }
+
+    /**
+     * Put a TDB3 dataset in its best state for queries: compact the stored data, and
+     * gather the statistics of the default graph that the query optimizer uses to
+     * order triple patterns. The statistics are used from the next time the dataset
+     * is connected. This reads all the data and blocks until it has finished.
+     */
+    public static void optimize(DatasetGraph dataset) {
+        RocksDatabase database = requireDatabase(dataset);
+        database.compact();
+        Location location = database.getLocation();
+        if ( location.isMem() )
+            return;
+        StatsResults statistics = Txn.calculateRead(dataset, () -> Stats.gather(dataset.getDefaultGraph()).results());
+        Stats.write(location.getPath(Names.optStats), statistics);
     }
 
     /** Whether {@code dataset} is a TDB3 dataset. */

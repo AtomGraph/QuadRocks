@@ -27,13 +27,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.ToLongBiFunction;
 import java.util.function.IntFunction;
 import java.util.stream.Stream;
 
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.graph.Triple;
+import org.apache.jena.riot.system.StreamRDF;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.exec.QueryExec;
 import org.apache.jena.sparql.exec.RowSetOps;
@@ -41,6 +44,7 @@ import org.apache.jena.system.Txn;
 import org.apache.jena.tdb2.DatabaseMgr;
 import org.apache.jena.vocabulary.RDF;
 import org.seaborne.tdb3.TDB3Factory;
+import org.seaborne.tdb3.TDB3Loader;
 
 /**
  * Compares TDB3 with TDB2 on the same generated data and the same queries.
@@ -103,7 +107,7 @@ public class Benchmark {
         return triples.stream();
     }
 
-    /** Load the generated data; returns the number of triples added (some repeat). */
+    /** Load the generated data in ordinary transactions; returns the number of triples added (some repeat). */
     private static long load(DatasetGraph dsg, int products) {
         Random random = new Random(42);
         long count = 0;
@@ -118,6 +122,18 @@ public class Benchmark {
             i = to;
         }
         return count;
+    }
+
+    /** Load the generated data with the TDB3 bulk loader. */
+    private static long bulkLoad(DatasetGraph dsg, int products) {
+        Random random = new Random(42);
+        long[] count = { 0 };
+        StreamRDF loader = TDB3Loader.stream(dsg);
+        loader.start();
+        for ( int i = 0; i < products; i++ )
+            productTriples(i, products, random).forEach(triple -> { loader.triple(triple); count[0]++; });
+        loader.finish();
+        return count[0];
     }
 
     // ---- Queries
@@ -185,19 +201,20 @@ public class Benchmark {
 
     // ---- Main
 
-    private record Store(String name, Function<String, DatasetGraph> connect, Runnable afterLoad) {}
+    private record Store(String name, Function<String, DatasetGraph> connect,
+                         ToLongBiFunction<DatasetGraph, Integer> load, Consumer<DatasetGraph> afterLoad) {}
 
     public static void main(String... args) throws IOException {
         java.util.Locale.setDefault(java.util.Locale.ROOT);
         int products = args.length > 0 ? Integer.parseInt(args[0]) : 200_000;
         Path directory = args.length > 1 ? Path.of(args[1]) : Files.createTempDirectory("tdb-benchmark");
 
-        DatasetGraph[] open = new DatasetGraph[1];
         String only = args.length > 2 ? args[2] : null;
         String queryPrefix = args.length > 3 ? args[3] : "";
         List<Store> stores = Stream.of(
-            new Store("TDB2", DatabaseMgr::connectDatasetGraph, () -> {}),
-            new Store("TDB3", TDB3Factory::connectDatasetGraph, () -> TDB3Factory.compact(open[0])))
+            new Store("TDB2", DatabaseMgr::connectDatasetGraph, Benchmark::load, dsg -> {}),
+            new Store("TDB3", TDB3Factory::connectDatasetGraph, Benchmark::load, TDB3Factory::compact),
+            new Store("TDB3-bulk", TDB3Factory::connectDatasetGraph, Benchmark::bulkLoad, TDB3Factory::compact))
             .filter(store -> only == null || only.equals(store.name)).toList();
 
         Map<String, Map<String, Timing>> results = new LinkedHashMap<>();
@@ -206,13 +223,13 @@ public class Benchmark {
         System.out.println("|---|---|---|---|---|---|");
         for ( Store store : stores ) {
             Path dir = Files.createDirectories(directory.resolve(store.name));
-            DatasetGraph dsg = open[0] = store.connect.apply(dir.toString());
+            DatasetGraph dsg = store.connect.apply(dir.toString());
             boolean loaded = Txn.calculateRead(dsg, () -> ! dsg.getDefaultGraph().isEmpty());
             long start = System.nanoTime();
-            long triples = loaded ? 0 : load(dsg, products);
+            long triples = loaded ? 0 : store.load.applyAsLong(dsg, products);
             double loadSeconds = (System.nanoTime() - start) / 1e9;
             start = System.nanoTime();
-            store.afterLoad.run();
+            store.afterLoad.accept(dsg);
             double afterSeconds = (System.nanoTime() - start) / 1e9;
             System.out.printf("| %s | %,d | %.1f | %,.0f | %.1f | %,d |%n", store.name, triples, loadSeconds,
                               triples / loadSeconds, afterSeconds, sizeOnDisk(dir) / (1024 * 1024));
@@ -229,14 +246,17 @@ public class Benchmark {
             System.exit(0);
         }
         System.out.println();
-        System.out.println("| Query | Queries per batch | Rows | TDB2 (ms) | TDB3 (ms) | TDB3 / TDB2 |");
-        System.out.println("|---|---|---|---|---|---|");
+        System.out.println("| Query | Queries per batch | Rows | TDB2 (ms) | TDB3 (ms) | TDB3 / TDB2 | TDB3-bulk (ms) |");
+        System.out.println("|---|---|---|---|---|---|---|");
         for ( QueryForm form : queryForms(products) ) {
             Timing tdb2 = results.get("TDB2").get(form.name), tdb3 = results.get("TDB3").get(form.name);
             if ( tdb2.rows != tdb3.rows )
                 throw new IllegalStateException(form.name + ": TDB2 and TDB3 disagree: " + tdb2.rows + " and " + tdb3.rows);
-            System.out.printf("| %s | %,d | %,d | %.1f | %.1f | %.2f |%n", form.name, form.batch, tdb2.rows,
-                              tdb2.medianMillis, tdb3.medianMillis, tdb3.medianMillis / tdb2.medianMillis);
+            Timing bulk = results.get("TDB3-bulk").get(form.name);
+            if ( bulk.rows != tdb3.rows )
+                throw new IllegalStateException(form.name + ": bulk loaded TDB3 disagrees: " + bulk.rows + " and " + tdb3.rows);
+            System.out.printf("| %s | %,d | %,d | %.1f | %.1f | %.2f | %.1f |%n", form.name, form.batch, tdb2.rows,
+                              tdb2.medianMillis, tdb3.medianMillis, tdb3.medianMillis / tdb2.medianMillis, bulk.medianMillis);
         }
         System.exit(0);
     }
