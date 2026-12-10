@@ -20,6 +20,7 @@ package org.seaborne.tdb3.store;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.io.File;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -50,8 +51,37 @@ public final class RocksDatabase implements AutoCloseable {
 
     static { RocksDB.loadLibrary(); }
 
-    /** Uncompressed block cache, shared by all column families of one database. */
-    private static final long BLOCK_CACHE_BYTES = 512L * 1024 * 1024;
+    /** Smallest default size of the block cache. */
+    private static final long MIN_BLOCK_CACHE_BYTES = 512L * 1024 * 1024;
+
+    /**
+     * System property for the size in bytes of the block cache; read when the first database is opened.
+     * The default is a third of the memory of the machine (or container) that the Java heap can not take,
+     * and at least 512 MB.
+     */
+    public static final String BLOCK_CACHE_PROPERTY = "tdb3.blockCacheSize";
+
+    /**
+     * The block cache holds uncompressed data blocks. A lookup that misses it has to decompress a
+     * block, which costs several times a lookup that hits, so its size matters once the data is larger
+     * than it. It is shared by every database of the JVM, so that the memory it takes does not grow
+     * with the number of datasets, and it lives as long as the JVM.
+     */
+    private static Cache blockCache = null;
+
+    private static synchronized Cache blockCache() {
+        if ( blockCache == null )
+            blockCache = new LRUCache(Long.getLong(BLOCK_CACHE_PROPERTY, defaultBlockCacheBytes()));
+        return blockCache;
+    }
+
+    private static long defaultBlockCacheBytes() {
+        long outsideHeap = 0;
+        if ( ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os )
+            outsideHeap = os.getTotalMemorySize() - Runtime.getRuntime().maxMemory();
+        return Math.max(MIN_BLOCK_CACHE_BYTES, outsideHeap / 3);
+    }
+
     private static final long BLOCK_BYTES = 16 * 1024;
     private static final double BLOOM_BITS_PER_KEY = 10;
 
@@ -97,7 +127,11 @@ public final class RocksDatabase implements AutoCloseable {
                 .setCreateIfMissing(true)
                 .setCreateMissingColumnFamilies(true)
                 .setMaxBackgroundJobs(Math.max(2, Runtime.getRuntime().availableProcessors() / 2))
-                .setBytesPerSync(1024 * 1024);
+                .setBytesPerSync(1024 * 1024)
+                // No periodic statistics: nothing reads them, and the thread that gathers them walks
+                // the block cache, which is shared with databases that may be closing meanwhile.
+                .setStatsDumpPeriodSec(0)
+                .setStatsPersistPeriodSec(0);
 
             Set<String> toOpen = new LinkedHashSet<>();
             toOpen.add(new String(RocksDB.DEFAULT_COLUMN_FAMILY, UTF_8));
@@ -146,12 +180,14 @@ public final class RocksDatabase implements AutoCloseable {
 
     private static ColumnFamilyOptions columnFamilyOptions(Deque<AutoCloseable> resources) {
         BlockBasedTableConfig table = new BlockBasedTableConfig()
-            .setBlockCache(keep(resources, new LRUCache(BLOCK_CACHE_BYTES)))
+            .setBlockCache(blockCache())
             .setBlockSize(BLOCK_BYTES)
             // Point lookups (is this triple present? is this term known?) dominate updates.
             .setFilterPolicy(keep(resources, new BloomFilter(BLOOM_BITS_PER_KEY, false)))
-            .setCacheIndexAndFilterBlocks(true)
-            .setPinL0FilterAndIndexBlocksInCache(true);
+            // The index and the Bloom filter of each file stay in memory, outside the block cache:
+            // about 1.3 bytes for each stored key. In the cache they compete with data blocks, and
+            // when the cache is small for the data a lookup that finds them evicted costs 50us, not 2.
+            .setCacheIndexAndFilterBlocks(false);
         return new ColumnFamilyOptions()
             .setTableFormatConfig(table)
             .setCompressionType(CompressionType.LZ4_COMPRESSION)
