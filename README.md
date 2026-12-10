@@ -46,6 +46,17 @@ Column families: one per tuple index (`SPO`, `POS`, `OSP`, `GSPO`, ..., `GPU`),
 and two per node table (`nodes`: term hash to NodeId; `nodes-data`: NodeId to term;
 likewise `prefixes`).
 
+## Tests
+
+`mvn verify` runs TDB3 against the test suites of Apache Jena:
+
+- the DBOE index and range index tests, and the TDB2 tuple index and node table tests, on the storage classes;
+- the ARQ dataset, graph, transaction lifecycle, promotion and isolation tests, on the dataset;
+- SPARQL query evaluation from test manifests: the TDB2 scripts, the ARQ scripts and the W3C SPARQL 1.0, 1.1 and 1.2 suites.
+  The manifests and data are unpacked from the Jena source release during the build.
+  18 of the 685 evaluation tests are excluded, listed in `TestScripts`: TDB2 gives the same
+  non-standard results for them (values are stored in canonical form; no empty named graphs).
+
 ## Limitations
 
 - A write transaction is held in memory until it commits, so a bulk load has to be
