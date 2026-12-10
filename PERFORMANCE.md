@@ -247,6 +247,7 @@ In the order the changes were made; Q6 and Q8 are the scan and join queries abov
 | Identity maps for anything keyed by `ColumnFamilyHandle` | Its `hashCode` is a native call. With the previous change: Q8 1130 - 1200 ms, Q2 179 to 123 ms. |
 | Step and read keys through the RocksDB C API with the foreign function interface | 100 to 67 ns per entry. Q6 1040 ms, Q7 164 to 141 ms. |
 | PSO index, and cursors that stay where a scan left them | Q8 563 ms. See below. |
+| Index and Bloom filter blocks kept in memory outside the block cache; block cache sized from the machine's memory and shared by all databases of the JVM | Matters when the cache is small for the data. With a 64 MB cache and 5.2 million triples: finding a triple that is present 49.8 us to 3.7 us. With an ample cache: unchanged. See below. |
 | Bulk loader: entries wait unsorted and each batch is sorted once, in parallel for each index, instead of being kept sorted as they arrive | Bulk load of 5.2 million triples 185,000 - 209,000 to 316,000 triples/s (TDB2's bulk loader in the same run: 345,000). 26 million in the 2.5 GB container: 351,000. |
 
 **Joins as merges.** TDB joins by taking each solution so far and probing an index for the next
@@ -259,9 +260,38 @@ PSO one step at a time. TDB2's nested loop join then does the work of a merge jo
 to the query engine. With PSO present but not preferred for these probes, Q8 takes 950 ms; with it
 preferred, 563 ms.
 
+**The block cache.** RocksDB keeps uncompressed blocks in a cache of fixed size; a lookup that
+misses it has to decompress a block. At first the cache was 512 MB whatever the machine, and held
+the index and Bloom filter blocks of the files as well as data. Times for the storage operations
+with caches of different sizes, 5.2 million triples:
+
+| Operation | 64 MB, filters in the cache | 64 MB, filters outside | 512 MB or 4 GB, either |
+|---|---|---|---|
+| Probe for a subject | 4,302 ns | 4,247 ns | 2,200 - 2,500 ns |
+| Is this triple present: yes | 49,813 ns | 3,709 ns | 1,760 - 1,820 ns |
+| Is this triple present: no | | 400 ns | 400 - 440 ns |
+| Scan, per triple | 90 ns | 99 ns | 82 - 87 ns |
+
+So the index and filter blocks are now kept in memory outside the cache (about 1.3 bytes for each
+stored key), and the cache is by default a third of the memory that the Java heap can not take, at
+least 512 MB; `-Dtdb3.blockCacheSize=<bytes>` sets it. It is one cache for all the databases of a
+JVM. The limited-memory and LTLOD measurements above were made before this, with 512 MB, which
+was less than the data in both. Partitioned index and filter blocks, the other way to make a
+small cache tolerable, cost 20 - 35% on point lookups when the cache is ample (2,150 against
+1,780 ns present, 580 against 420 ns absent) and were not kept.
+
+Sharing the cache exposed a crash in RocksDB: its periodic statistics thread walks the cache and
+can meet the entries of a database that has just closed. The periodic statistics are turned off.
+
+**Statistics for the optimizer.** `TDB3Factory.optimize` writes the statistics that TDB's
+optimizer uses to order the patterns of a query, in place of fixed rules. On the benchmark only
+Q8 changes: 450 to 361 ms in TDB3, and 807 to 604 ms in TDB2 with statistics gathered the same way.
+
 The price of PSO is one more index to write: 273 MB instead of 231 MB, and somewhat slower loading
-(157,000 - 176,000 triples/s in ordinary transactions, against 177,000 - 181,000). Q7 became slower (141 to 178 ms), because its pattern is now scanned in subject
-order through PSO where it was scanned through POS before; I have not looked into why that costs more.
+(157,000 - 176,000 triples/s in ordinary transactions, against 177,000 - 181,000). Q7 became slower (141 to 178 ms). Its pattern is now scanned through PSO, in subject order, where
+it was scanned through POS, in order of the value. The scan costs the same either way (48 and
+50 ms for the 600,000 entries); it is the filter that is slower, 111 ms against 95 ms for the same
+comparisons, when the values do not arrive in order.
 
 ## What made no difference
 

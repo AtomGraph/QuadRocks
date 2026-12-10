@@ -63,6 +63,15 @@ dataset. Outside Fuseki, `TDB3Factory.assembleDataset(file)` builds the dataset 
 The Fuseki administration operations that are specific to TDB2 (compaction, backup) do not apply
 to TDB3 datasets.
 
+### Memory
+
+RocksDB keeps uncompressed blocks in a block cache outside the Java heap, shared by all TDB3
+datasets of a JVM. By default it is a third of the memory of the machine or container that the
+heap can not take, and at least 512 MB; set it in bytes with `-Dtdb3.blockCacheSize`. It should
+not be much smaller than the data that queries touch. The index and Bloom filters of the stored
+files are held in memory as well, about 1.3 bytes for each stored key (a triple is four keys, a
+quad eight).
+
 ## Design
 
 | Class | Role |
