@@ -50,6 +50,7 @@ public abstract class RocksTxn implements AutoCloseable {
 
     static final byte[] NO_VALUE = new byte[0];
 
+    protected final RocksDatabase database;
     protected final RocksDB db;
     protected final ReadOptions readOptions = new ReadOptions();
     /** Every cursor of this transaction, for closing. */
@@ -58,16 +59,17 @@ public abstract class RocksTxn implements AutoCloseable {
     private final Map<ColumnFamilyHandle, Deque<RocksCursor>> idleCursors = new IdentityHashMap<>();
     private boolean closed = false;
 
-    private RocksTxn(RocksDB db) {
-        this.db = db;
+    private RocksTxn(RocksDatabase database) {
+        this.database = database;
+        this.db = database.db();
     }
 
-    static RocksTxn read(RocksDB db) {
-        return new Read(db);
+    static RocksTxn read(RocksDatabase database) {
+        return new Read(database);
     }
 
-    static RocksTxn write(RocksDB db) {
-        return new Write(db);
+    static RocksTxn write(RocksDatabase database) {
+        return new Write(database);
     }
 
     public abstract boolean isWrite();
@@ -91,6 +93,15 @@ public abstract class RocksTxn implements AutoCloseable {
      * by an aborted transaction are reused.
      */
     public abstract long allocate(ColumnFamilyHandle cf);
+
+    /**
+     * Commit this write transaction by adding its changes to the database as sorted
+     * files, one column family after another, instead of as one atomic write. That is
+     * much cheaper for a large transaction, but a failure during the commit can leave
+     * the indexes disagreeing with each other. It is for bulk loading, bracketed by
+     * {@link RocksDatabase#setBulkLoading}.
+     */
+    public abstract void commitByIngest();
 
     /** Make the changes of this transaction durable. */
     abstract void commit(WriteOptions writeOptions);
@@ -200,8 +211,8 @@ public abstract class RocksTxn implements AutoCloseable {
     private static final class Read extends RocksTxn {
         private final Snapshot snapshot;
 
-        Read(RocksDB db) {
-            super(db);
+        Read(RocksDatabase database) {
+            super(database);
             this.snapshot = db.getSnapshot();
             readOptions.setSnapshot(snapshot);
         }
@@ -239,6 +250,11 @@ public abstract class RocksTxn implements AutoCloseable {
         }
 
         @Override
+        public void commitByIngest() {
+            throw notWrite();
+        }
+
+        @Override
         void commit(WriteOptions writeOptions) {}
 
         @Override
@@ -266,8 +282,15 @@ public abstract class RocksTxn implements AutoCloseable {
         private final Map<ColumnFamilyHandle, NavigableMap<byte[], byte[]>> changes = new IdentityHashMap<>();
         private final Map<ColumnFamilyHandle, long[]> sequences = new IdentityHashMap<>();
 
-        Write(RocksDB db) {
-            super(db);
+        private boolean byIngest = false;
+
+        Write(RocksDatabase database) {
+            super(database);
+        }
+
+        @Override
+        public void commitByIngest() {
+            byIngest = true;
         }
 
         @Override
@@ -319,6 +342,12 @@ public abstract class RocksTxn implements AutoCloseable {
         @Override
         void commit(WriteOptions writeOptions) {
             checkOpen();
+            if ( byIngest ) {
+                // The files are independent of each other, so they are written in parallel.
+                changes.entrySet().parallelStream().forEach(changed ->
+                    database.ingest(changed.getKey(), changed.getValue().entrySet(), DELETED));
+                return;
+            }
             try ( WriteBatch batch = new WriteBatch() ) {
                 for ( Map.Entry<ColumnFamilyHandle, NavigableMap<byte[], byte[]>> changed : changes.entrySet() ) {
                     ColumnFamilyHandle cf = changed.getKey();

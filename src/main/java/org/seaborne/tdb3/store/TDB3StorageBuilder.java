@@ -47,6 +47,7 @@ import org.apache.jena.tdb2.store.nodetable.NodeTableInline;
 import org.apache.jena.tdb2.store.nodetupletable.NodeTupleTableConcrete;
 import org.apache.jena.tdb2.store.tupletable.TupleIndex;
 import org.apache.jena.tdb2.store.tupletable.TupleIndexRecord;
+import org.apache.jena.tdb2.sys.DatabaseOps;
 import org.apache.jena.tdb2.sys.SystemTDB;
 
 /**
@@ -71,11 +72,15 @@ public final class TDB3StorageBuilder {
      * Open the dataset at {@code location}, creating it if the location is empty.
      *
      * @param params index layout and cache sizes, or null for the TDB2 defaults
-     * @param reorderTransform basic graph pattern optimizer, or null for the TDB2 default
+     * @param reorderTransform basic graph pattern optimizer, or null to choose as TDB2 does:
+     *     by statistics if the location has a statistics file, otherwise by fixed rules
      */
     public static DatasetGraphTDB build(Location location, StoreParams params, ReorderTransformation reorderTransform) {
         if ( params == null )
             params = StoreParams.getDftStoreParams();
+        if ( reorderTransform == null && ! location.isMem() )
+            // As TDB2: from the statistics file in the location if there is one.
+            reorderTransform = DatabaseOps.chooseReorderTransformation(location);
         if ( reorderTransform == null )
             reorderTransform = SystemTDB.getDefaultReorderTransform();
 
@@ -94,7 +99,7 @@ public final class TDB3StorageBuilder {
         coordinator.start();
 
         DatasetGraphTDB dsg = new DatasetGraphTDB(location, params, reorderTransform, storage, prefixes, txnSystem);
-        database.attachTo(dsg);
+        transactions.attachTo(dsg);
         QC.setFactory(dsg.getContext(), OpExecutorTDB2.OpExecFactoryTDB);
         return dsg;
     }
