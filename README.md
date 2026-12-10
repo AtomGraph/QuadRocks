@@ -9,6 +9,35 @@ node cache and the inlining of values.
 
 Requires Java 25. Built against Jena 6.3.0 and RocksDB 11.14.0.
 
+## Status
+
+**Experimental.** It passes the test suites of Apache Jena that apply to it and has been
+measured against TDB2 (see [Performance](#performance)), but it is new code that has not run in
+production, and the on-disk format may change. It is not part of Apache Jena.
+
+**Where it comes from.** TDB3 began as an experiment by Andy Seaborne
+([afs/TDB3](https://github.com/afs/TDB3)), last updated for Jena 4.7. This repository is a
+rewrite of it for Jena 6. The idea is his: keep TDB2, and replace only the indexes and node
+files underneath it.
+
+**How it was written.** The rewrite, the test harness, the benchmarks and this documentation
+were produced in December 2026 with an AI coding assistant (Claude, by Anthropic), directed by
+AtomGraph; the commits say so. What that means for trusting it:
+
+- *Checked by tests on every build:* behaviour as a Jena dataset, transactions, and SPARQL
+  evaluation, by Jena's own suites (see [Tests](#tests)); the answers to 53 real queries were
+  compared with TDB2's once ([PERFORMANCE.md](PERFORMANCE.md)).
+- *Measured, mostly once, on one machine:* every performance figure. The comparisons with data
+  larger than memory are single runs.
+- *Not tested:* many concurrent readers and writers under load, recovery after a crash, long
+  running servers, Windows.
+
+## Building
+
+    mvn install
+
+gives `com.atomgraph:tdb3:0.1.0` in the local Maven repository. It is not published to Maven Central.
+
 ## Usage
 
 ```java

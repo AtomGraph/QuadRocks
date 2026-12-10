@@ -5,7 +5,7 @@ Measurements of TDB3 against TDB2, what explains them, and what was tried. See t
 
 ## Setup
 
-All figures are from `org.seaborne.tdb3.bench.Benchmark` (in the test sources) on one machine:
+All figures are from `com.atomgraph.tdb3.bench.Benchmark` (in the test sources) on one machine:
 Apple M-series, 12 cores, JDK 25, Jena 6.3.0, RocksDB 11.14.0. The data is a generated product
 catalogue with offers and reviews, 26 triples per product, all in the default graph. Both stores
 are on disk. Each query form is run as a batch with different parameters, and the median time of
@@ -30,7 +30,7 @@ To reproduce:
 
     mvn -q test-compile dependency:build-classpath -Dmdep.outputFile=target/cp.txt -Dmdep.includeScope=test
     java --enable-native-access=ALL-UNNAMED -Xmx8g -cp target/classes:target/test-classes:$(cat target/cp.txt) \
-        org.seaborne.tdb3.bench.Benchmark 200000 /tmp/bench
+        com.atomgraph.tdb3.bench.Benchmark 200000 /tmp/bench
 
 ## Data that fits in memory
 
@@ -154,13 +154,13 @@ graph for each document, and a set of analytical SPARQL queries with `GRAPH` pat
 paths, aggregates, subqueries and `OPTIONAL`. This is the kind of dataset LinkedDataHub serves,
 and the first measurement here that uses named graphs.
 
-`org.seaborne.tdb3.bench.QueryFilesBenchmark` loads RDF files into one store with its bulk
+`com.atomgraph.tdb3.bench.QueryFilesBenchmark` loads RDF files into one store with its bulk
 loader and runs every query of a directory, with one warm-up run and the median of 3, in a JVM
 with a 4 GB heap. It prints the number of results and a checksum of them for each query, so the
 answers of the two stores can be compared:
 
     java --enable-native-access=ALL-UNNAMED -Xmx4g -cp target/classes:target/test-classes:$(cat target/cp.txt) \
-        org.seaborne.tdb3.bench.QueryFilesBenchmark TDB3 /tmp/ltlod/TDB3 https://linkeddata.lt/ \
+        com.atomgraph.tdb3.bench.QueryFilesBenchmark TDB3 /tmp/ltlod/TDB3 https://linkeddata.lt/ \
         LTLOD/queries LTLOD/datasets/current/*/*.trig
 
 19 TriG files, 33.0 million quads, everything in memory:
@@ -195,12 +195,12 @@ a third faster here.
 
 ## What the storage operations cost
 
-This is why the results are what they are. `org.seaborne.tdb3.bench.StorageBenchmark` times the
+This is why the results are what they are. `com.atomgraph.tdb3.bench.StorageBenchmark` times the
 operations under a query on the triple table of the 5.2 million triple database, through the
 same interface for both stores:
 
     java --enable-native-access=ALL-UNNAMED -Xmx8g -cp target/classes:target/test-classes:$(cat target/cp.txt) \
-        org.seaborne.tdb3.bench.StorageBenchmark TDB3 /tmp/bench/TDB3
+        com.atomgraph.tdb3.bench.StorageBenchmark TDB3 /tmp/bench/TDB3
 
 | Operation | TDB2 (B+Tree, memory mapped) | TDB3 (RocksDB) |
 |---|---|---|
@@ -317,7 +317,7 @@ comparisons, when the values do not arrive in order.
 
 - TDB2 fails the same 18 of the 685 SPARQL evaluation tests that are excluded here, on the same
   manifests. They are about the lexical form of numbers, booleans and dates (TDB stores the value)
-  and about empty named graphs (TDB has none), except `BNODE(str)`, whose cause I did not look for.
+  and about empty named graphs (TDB has none), except `BNODE(str)`, whose cause has not been looked into.
 - `TupleIndexRecord` returns the match for a pattern with every term fixed in the order of the
   index, not as S, P, O. TDB2 never notices, because such a pattern always goes to the first index,
   SPO. With PSO listed first, TDB2 with its own storage gives wrong answers for patterns with
