@@ -25,7 +25,7 @@ docker run --rm --name tdb3bench-$STORE --memory=$MEM --memory-swap=$MEM \
   eclipse-temurin:25-jdk \
   sh -c "java --enable-native-access=ALL-UNNAMED -Xmx$HEAP -Dbench.warmups=1 -Dbench.runs=3 \
      -cp $PROJECT/target/classes:$PROJECT/target/test-classes:\$(cat $PROJECT/target/cp.txt) \
-     org.seaborne.tdb3.bench.Benchmark $PRODUCTS /data/$STORE-$PRODUCTS $STORE > /tmp/log 2>&1 &
+     com.atomgraph.tdb3.bench.Benchmark $PRODUCTS /data/$STORE-$PRODUCTS $STORE > /tmp/log 2>&1 &
      JAVA=\$!
      while kill -0 \$JAVA 2>/dev/null; do
        USED=\$(du -sm /data | cut -f1)
