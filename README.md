@@ -24,11 +24,25 @@ TDB3Factory.release(dataset);
 
 `TDB3Factory.createDataset()` gives an in-memory dataset.
 
+### Bulk loading and optimizing
+
+```java
+DatasetGraph dsg = TDB3Factory.connectDatasetGraph("/path/to/DB");
+TDB3Loader.load(dsg, "data.nq.gz");
+TDB3Factory.optimize(dsg);
+```
+
+`TDB3Loader` adds data in large batches that RocksDB takes in as sorted files, in bounded
+memory. It is not a transaction: if a load does not finish, the dataset is refused the next
+time it is connected and has to be rebuilt. `TDB3Factory.optimize` compacts the data and
+writes the statistics that the query optimizer uses from the next connect.
+
 ## Design
 
 | Class | Role |
 |---|---|
-| `TDB3Factory` | Connect to, create and release datasets. |
+| `TDB3Factory` | Connect to, create, release, compact and optimize datasets. |
+| `TDB3Loader` | Bulk loading. |
 | `store.TDB3StorageBuilder` | Assembles the TDB2 dataset structure over RocksDB. |
 | `store.RocksDatabase` | The open database: column families and native resources. |
 | `store.RocksTransactions` | Gives each DBOE transaction its `RocksTxn`. |
@@ -75,7 +89,9 @@ TDB2 and TDB3 and times the same queries on both:
 
 ## Limitations
 
-- A write transaction is held in memory until it commits, so a bulk load has to be
-  split into transactions of bounded size. There is no bulk loader yet.
+- A write transaction is held in memory until it commits. Use `TDB3Loader` for large loads.
+- Reading many index entries is slower than in TDB2 when the data fits in memory: stepping a
+  RocksDB iterator costs about 65ns per entry and a seek about 0.8us, against about 25ns and
+  0.4us for a memory-mapped B+Tree. Selective queries are on a par; full scans take about twice as long.
 - No assembler, no Fuseki integration and no command line tools yet.
 - The on-disk format is not stable.
