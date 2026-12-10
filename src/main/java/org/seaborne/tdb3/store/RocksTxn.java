@@ -14,14 +14,18 @@
  * See the NOTICE file distributed with this work for additional
  * information regarding copyright ownership.
  */
-
 package org.seaborne.tdb3.store;
 
-import java.util.Collections;
-import java.util.HashMap;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.NavigableMap;
+import java.util.concurrent.ConcurrentSkipListMap;
 
 import org.apache.jena.atlas.lib.Bytes;
 import org.apache.jena.dboe.transaction.txn.TransactionException;
@@ -32,21 +36,25 @@ import org.seaborne.tdb3.TDB3Exception;
  * The storage view of one transaction.
  * <p>
  * A read transaction reads a RocksDB snapshot, so it is isolated from writers that
- * commit while it runs. A write transaction collects its changes in an indexed write
- * batch: it reads its own changes over the committed database, and the batch is
- * applied atomically at commit or dropped on abort. The transaction coordinator
- * allows one writer at a time, so writers never conflict.
+ * commit while it runs. A write transaction keeps its changes in memory, in key
+ * order: it reads its own changes over the committed database, and the changes
+ * are applied to the database atomically at commit or dropped on abort. The
+ * transaction coordinator allows one writer at a time, so writers never conflict.
  * <p>
  * A transaction belongs to one thread at a time.
  */
 public abstract class RocksTxn implements AutoCloseable {
 
-    private static final byte[] NO_VALUE = new byte[0];
+    // Maps keyed by column family are identity maps: ColumnFamilyHandle.hashCode is a native call.
+
+    static final byte[] NO_VALUE = new byte[0];
 
     protected final RocksDB db;
     protected final ReadOptions readOptions = new ReadOptions();
-    /** Scans that are still open; they hold native iterators that must not outlive this transaction. */
-    private final Set<RocksScan<?>> scans = Collections.newSetFromMap(new IdentityHashMap<>());
+    /** Every cursor of this transaction, for closing. */
+    private final List<RocksCursor> cursors = new ArrayList<>();
+    /** Cursors that no scan is using, by column family. */
+    private final Map<ColumnFamilyHandle, Deque<RocksCursor>> idleCursors = new IdentityHashMap<>();
     private boolean closed = false;
 
     private RocksTxn(RocksDB db) {
@@ -86,55 +94,89 @@ public abstract class RocksTxn implements AutoCloseable {
     /** Make the changes of this transaction durable. */
     abstract void commit(WriteOptions writeOptions);
 
-    /** A new native iterator over a column family as this transaction sees it. The caller closes it. */
-    protected abstract RocksIterator newIterator(ColumnFamilyHandle cf);
+    /** The uncommitted changes to a column family, or null if there are none. */
+    abstract NavigableMap<byte[], byte[]> changes(ColumnFamilyHandle cf);
 
     /**
      * Scan the keys from {@code lower} (inclusive, null for the first key) to
      * {@code upper} (exclusive, null for no limit), in order.
+     *
+     * @param withValues whether the mapper is given the values; if not, they are not read.
      */
-    public <X> RocksScan<X> scan(ColumnFamilyHandle cf, byte[] lower, byte[] upper, RocksScan.Mapper<X> mapper) {
-        checkOpen();
-        RocksScan<X> scan = new RocksScan<>(this, newIterator(cf), lower, upper, mapper);
-        scans.add(scan);
-        return scan;
+    public <X> RocksScan<X> scan(ColumnFamilyHandle cf, byte[] lower, byte[] upper, boolean withValues,
+                                 RocksScan.Mapper<X> mapper) {
+        return new RocksScan<>(this, cf, acquireCursor(cf), changes(cf), lower, upper, withValues, mapper);
     }
 
     /** The first key of a column family, or null if it is empty. */
     public byte[] firstKey(ColumnFamilyHandle cf) {
-        return endKey(cf, true);
+        try ( RocksScan<byte[]> scan = scan(cf, null, null, false, (key, value) -> RocksCursor.copy(key)) ) {
+            return scan.hasNext() ? scan.next() : null;
+        }
     }
 
     /** The last key of a column family, or null if it is empty. */
     public byte[] lastKey(ColumnFamilyHandle cf) {
-        return endKey(cf, false);
-    }
-
-    private byte[] endKey(ColumnFamilyHandle cf, boolean first) {
-        checkOpen();
-        try ( RocksIterator iter = newIterator(cf) ) {
-            if ( first )
-                iter.seekToFirst();
-            else
-                iter.seekToLast();
-            if ( iter.isValid() )
-                return iter.key();
-            iter.status();
+        NavigableMap<byte[], byte[]> changes = changes(cf);
+        Iterator<Map.Entry<byte[], byte[]>> changed = changes == null
+            ? null
+            : changes.descendingMap().entrySet().iterator();
+        RocksCursor cursor = acquireCursor(cf);
+        try {
+            // Merge the two backwards; a change hides the stored entry with the same key.
+            cursor.iterator().seekToLast();
+            byte[] stored = cursor.isValid() ? cursor.keyBytes() : null;
+            Map.Entry<byte[], byte[]> change = next(changed);
+            while ( stored != null || change != null ) {
+                int c = stored == null ? -1 : change == null ? 1 : Arrays.compareUnsigned(stored, change.getKey());
+                if ( c > 0 )
+                    return stored;
+                if ( c == 0 ) {
+                    cursor.iterator().prev();
+                    stored = cursor.isValid() ? cursor.keyBytes() : null;
+                }
+                if ( change.getValue() != Write.DELETED )
+                    return change.getKey();
+                change = next(changed);
+            }
             return null;
-        } catch (RocksDBException ex) { throw TDB3Exception.wrap(ex); }
+        } finally {
+            releaseCursor(cf, cursor);
+        }
     }
 
-    void scanClosed(RocksScan<?> scan) {
-        scans.remove(scan);
+    private static <T> T next(Iterator<T> iterator) {
+        return iterator != null && iterator.hasNext() ? iterator.next() : null;
+    }
+
+    /**
+     * A cursor over the stored entries of a column family. Creating a native
+     * iterator costs far more than repositioning one, and a query makes one scan per
+     * join probe, so cursors are reused for the life of the transaction.
+     */
+    private RocksCursor acquireCursor(ColumnFamilyHandle cf) {
+        checkOpen();
+        Deque<RocksCursor> idle = idleCursors.get(cf);
+        if ( idle != null && ! idle.isEmpty() )
+            return idle.pop();
+        RocksCursor cursor = new RocksCursor(db.newIterator(cf, readOptions));
+        cursors.add(cursor);
+        return cursor;
+    }
+
+    /** Return a cursor that is no longer in use. */
+    void releaseCursor(ColumnFamilyHandle cf, RocksCursor cursor) {
+        if ( ! closed )
+            idleCursors.computeIfAbsent(cf, x -> new ArrayDeque<>()).push(cursor);
+    }
+
+    boolean isClosed() {
+        return closed;
     }
 
     protected void checkOpen() {
         if ( closed )
             throw new TransactionException("Transaction has finished");
-    }
-
-    protected static byte[] valueOrEmpty(byte[] value) {
-        return value == null ? NO_VALUE : value;
     }
 
     /** Release the native resources of this transaction. Changes that were not committed are lost. */
@@ -143,8 +185,9 @@ public abstract class RocksTxn implements AutoCloseable {
         if ( closed )
             return;
         closed = true;
-        scans.forEach(RocksScan::invalidate);
-        scans.clear();
+        cursors.forEach(RocksCursor::close);
+        cursors.clear();
+        idleCursors.clear();
         releaseResources();
         readOptions.close();
     }
@@ -198,8 +241,8 @@ public abstract class RocksTxn implements AutoCloseable {
         void commit(WriteOptions writeOptions) {}
 
         @Override
-        protected RocksIterator newIterator(ColumnFamilyHandle cf) {
-            return db.newIterator(cf, readOptions);
+        NavigableMap<byte[], byte[]> changes(ColumnFamilyHandle cf) {
+            return null;
         }
 
         @Override
@@ -211,10 +254,16 @@ public abstract class RocksTxn implements AutoCloseable {
 
     // ---- Write transaction
 
-    private static final class Write extends RocksTxn {
-        // overwriteKey: the batch keeps one entry per key, which is what iterating it requires.
-        private final WriteBatchWithIndex batch = new WriteBatchWithIndex(true);
-        private final Map<ColumnFamilyHandle, long[]> sequences = new HashMap<>();
+    static final class Write extends RocksTxn {
+        /** The value of a key this transaction has deleted; compared by identity. */
+        static final byte[] DELETED = new byte[0];
+
+        // The changes per column family, in key order. Kept in Java because every
+        // operation on a RocksDB write batch is a native call, and the indexed batch
+        // is several times slower to insert into than a skip list here.
+        // A skip list, not a tree: scans stay valid while the transaction changes it.
+        private final Map<ColumnFamilyHandle, NavigableMap<byte[], byte[]>> changes = new IdentityHashMap<>();
+        private final Map<ColumnFamilyHandle, long[]> sequences = new IdentityHashMap<>();
 
         Write(RocksDB db) {
             super(db);
@@ -226,27 +275,35 @@ public abstract class RocksTxn implements AutoCloseable {
         }
 
         @Override
+        NavigableMap<byte[], byte[]> changes(ColumnFamilyHandle cf) {
+            return changes.get(cf);
+        }
+
+        private NavigableMap<byte[], byte[]> changesForUpdate(ColumnFamilyHandle cf) {
+            checkOpen();
+            return changes.computeIfAbsent(cf, x -> new ConcurrentSkipListMap<>(Arrays::compareUnsigned));
+        }
+
+        @Override
         public byte[] get(ColumnFamilyHandle cf, byte[] key) {
             checkOpen();
+            NavigableMap<byte[], byte[]> changed = changes.get(cf);
+            byte[] value = changed == null ? null : changed.get(key);
+            if ( value != null )
+                return value == DELETED ? null : value;
             try {
-                return batch.getFromBatchAndDB(db, cf, readOptions, key);
+                return db.get(cf, readOptions, key);
             } catch (RocksDBException ex) { throw TDB3Exception.wrap(ex); }
         }
 
         @Override
         public void put(ColumnFamilyHandle cf, byte[] key, byte[] value) {
-            checkOpen();
-            try {
-                batch.put(cf, key, valueOrEmpty(value));
-            } catch (RocksDBException ex) { throw TDB3Exception.wrap(ex); }
+            changesForUpdate(cf).put(key, value == null ? NO_VALUE : value);
         }
 
         @Override
         public void delete(ColumnFamilyHandle cf, byte[] key) {
-            checkOpen();
-            try {
-                batch.delete(cf, key);
-            } catch (RocksDBException ex) { throw TDB3Exception.wrap(ex); }
+            changesForUpdate(cf).put(key, DELETED);
         }
 
         @Override
@@ -261,20 +318,23 @@ public abstract class RocksTxn implements AutoCloseable {
         @Override
         void commit(WriteOptions writeOptions) {
             checkOpen();
-            try {
+            try ( WriteBatch batch = new WriteBatch() ) {
+                for ( Map.Entry<ColumnFamilyHandle, NavigableMap<byte[], byte[]>> changed : changes.entrySet() ) {
+                    ColumnFamilyHandle cf = changed.getKey();
+                    for ( Map.Entry<byte[], byte[]> change : changed.getValue().entrySet() ) {
+                        if ( change.getValue() == DELETED )
+                            batch.delete(cf, change.getKey());
+                        else
+                            batch.put(cf, change.getKey(), change.getValue());
+                    }
+                }
                 db.write(writeOptions, batch);
             } catch (RocksDBException ex) { throw TDB3Exception.wrap(ex); }
         }
 
         @Override
-        protected RocksIterator newIterator(ColumnFamilyHandle cf) {
-            // The returned iterator owns the base iterator.
-            return batch.newIteratorWithBase(cf, db.newIterator(cf, readOptions), readOptions);
-        }
-
-        @Override
         protected void releaseResources() {
-            batch.close();
+            changes.clear();
         }
     }
 }

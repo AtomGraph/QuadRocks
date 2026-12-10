@@ -17,7 +17,6 @@
 
 package org.seaborne.tdb3.store;
 
-import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Iterator;
 
@@ -99,17 +98,15 @@ public final class RocksRangeIndex implements RangeIndex {
 
     @Override
     public Iterator<Record> iterator(Record recordMin, Record recordMax) {
-        RocksScan.Mapper<Record> mapper = factory.hasValue()
-            ? (key, iter) -> factory.create(key, iter.value())
-            : (key, iter) -> factory.create(key, null);
-        return txn().scan(cf, key(recordMin), key(recordMax), mapper);
+        return txn().scan(cf, key(recordMin), key(recordMax), factory.hasValue(),
+                          (key, value) -> factory.create(RocksCursor.copy(key), value));
     }
 
     @Override
     public <X> Iterator<X> iterator(Record recordMin, Record recordMax, RecordMapper<X> mapper) {
-        // Each key is a fresh array, so the mapper reads it in place: no copy is asked for.
-        return txn().scan(cf, key(recordMin), key(recordMax),
-                          (key, iter) -> mapper.map(ByteBuffer.wrap(key), 0, null, factory));
+        // The mapper reads the key in place: a null byte[] asks for no copy of it.
+        return txn().scan(cf, key(recordMin), key(recordMax), false,
+                          (key, value) -> mapper.map(key, 0, null, factory));
     }
 
     private static byte[] key(Record record) {
@@ -142,7 +139,7 @@ public final class RocksRangeIndex implements RangeIndex {
     public void clear() {
         RocksTxn txn = txn();
         // Runs to the end, which closes the scan.
-        txn.scan(cf, null, null, (key, iter) -> key).forEachRemaining(key -> txn.delete(cf, key));
+        txn.scan(cf, null, null, false, (key, value) -> RocksCursor.copy(key)).forEachRemaining(key -> txn.delete(cf, key));
     }
 
     @Override

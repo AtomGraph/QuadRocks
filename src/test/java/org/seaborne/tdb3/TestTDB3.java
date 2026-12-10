@@ -148,9 +148,14 @@ public class TestTDB3 {
 
     @Test
     public void writerSeesOwnChanges() {
+        Txn.executeWrite(dsg, () -> dsg.add(Quad.defaultGraphIRI, s, q, node("0")));
         Txn.executeWrite(dsg, () -> {
+            // Scans before, between and after the changes: each must see the state at that point.
+            assertEquals(1, Iter.count(dsg.find()));
             dsg.add(Quad.defaultGraphIRI, s, p, node("1"));
             assertTrue(dsg.contains(Quad.defaultGraphIRI, s, p, node("1")));
+            assertEquals(2, Iter.count(dsg.find()));
+            dsg.delete(Quad.defaultGraphIRI, s, q, node("0"));
             assertEquals(1, Iter.count(dsg.find()));
             dsg.delete(Quad.defaultGraphIRI, s, p, node("1"));
             assertEquals(0, Iter.count(dsg.find()));
