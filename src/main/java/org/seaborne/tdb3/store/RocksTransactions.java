@@ -27,6 +27,7 @@ import org.apache.jena.query.ReadWrite;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.util.Symbol;
 import org.rocksdb.WriteOptions;
+import org.seaborne.tdb3.TDB3;
 
 /**
  * Ties a {@link RocksDatabase} into the DBOE transaction system: each DBOE
@@ -49,7 +50,7 @@ public final class RocksTransactions extends TransactionalComponentLifecycle<Roc
         this.database = database;
     }
 
-    private static final Symbol symTransactions = Symbol.create("http://jena.apache.org/TDB3#transactions");
+    private static final Symbol symTransactions = Symbol.create(TDB3.namespace + "transactions");
 
     /** The storage transactions of a TDB3 dataset, or null if {@code dataset} is not a TDB3 dataset. */
     public static RocksTransactions of(DatasetGraph dataset) {

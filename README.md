@@ -37,12 +37,39 @@ memory. It is not a transaction: if a load does not finish, the dataset is refus
 time it is connected and has to be rebuilt. `TDB3Factory.optimize` compacts the data and
 writes the statistics that the query optimizer uses from the next connect.
 
+### Fuseki
+
+With the TDB3 jar and `rocksdbjni` on the classpath of a Fuseki server, a dataset is configured
+by its assembler description:
+
+```turtle
+PREFIX fuseki: <http://jena.apache.org/fuseki#>
+PREFIX tdb3:   <https://w3id.org/atomgraph/tdb3#>
+
+<#service> a fuseki:Service ;
+    fuseki:name "ds" ;
+    fuseki:endpoint [ fuseki:operation fuseki:query ] ;
+    fuseki:endpoint [ fuseki:operation fuseki:update ] ;
+    fuseki:endpoint [ fuseki:operation fuseki:gsp-rw ] ;
+    fuseki:dataset <#dataset> .
+
+<#dataset> a tdb3:DatasetTDB3 ;
+    tdb3:location "/path/to/DB" ;        # or "--mem--"
+    tdb3:unionDefaultGraph true .        # optional
+```
+
+The assembler registers itself when Jena initializes. `ja:context` settings are applied to the
+dataset. Outside Fuseki, `TDB3Factory.assembleDataset(file)` builds the dataset from such a file.
+The Fuseki administration operations that are specific to TDB2 (compaction, backup) do not apply
+to TDB3 datasets.
+
 ## Design
 
 | Class | Role |
 |---|---|
 | `TDB3Factory` | Connect to, create, release, compact and optimize datasets. |
 | `TDB3Loader` | Bulk loading. |
+| `assembler.DatasetAssemblerTDB3` | Builds a dataset from an assembler description, for Fuseki. |
 | `store.TDB3StorageBuilder` | Assembles the TDB2 dataset structure over RocksDB. |
 | `store.RocksDatabase` | The open database: column families and native resources. |
 | `store.RocksTransactions` | Gives each DBOE transaction its `RocksTxn`. |
@@ -209,5 +236,5 @@ order through PSO where it was scanned through POS before; I have not looked int
 
 - A write transaction is held in memory until it commits. Use `TDB3Loader` for large loads.
 - Reading a whole index is about twice as slow as in TDB2 when the data fits in memory. See Performance.
-- No assembler, no Fuseki integration and no command line tools yet.
+- No command line tools yet.
 - The on-disk format is not stable.

@@ -25,11 +25,13 @@ import org.apache.jena.dboe.sys.Names;
 import org.apache.jena.query.Dataset;
 import org.apache.jena.query.DatasetFactory;
 import org.apache.jena.sparql.core.DatasetGraph;
+import org.apache.jena.sparql.core.assembler.AssemblerUtils;
 import org.apache.jena.system.Txn;
 import org.apache.jena.tdb2.params.StoreParams;
 import org.apache.jena.tdb2.solver.stats.Stats;
 import org.apache.jena.tdb2.solver.stats.StatsResults;
 import org.apache.jena.tdb2.store.DatasetGraphTDB;
+import org.seaborne.tdb3.assembler.VocabTDB3;
 import org.seaborne.tdb3.store.RocksDatabase;
 import org.seaborne.tdb3.store.TDB3StorageBuilder;
 
@@ -61,7 +63,8 @@ public final class TDB3Factory {
      *     null for the defaults. An existing database must be opened with the layout it was created with.
      */
     public static DatasetGraph connectDatasetGraph(Location location, StoreParams params) {
-        if ( location.isMem() )
+        // An unnamed memory location is a new dataset each time; "--mem--/NAME" is shared by name.
+        if ( location.isMemUnique() )
             return TDB3StorageBuilder.build(location, params, null);
         return connections.computeIfAbsent(location, loc -> TDB3StorageBuilder.build(loc, params, null));
     }
@@ -72,6 +75,15 @@ public final class TDB3Factory {
 
     public static Dataset connectDataset(Location location) {
         return DatasetFactory.wrap(connectDatasetGraph(location));
+    }
+
+    /**
+     * Build the TDB3 dataset described in an assembler file: a resource of type
+     * {@code tdb3:DatasetTDB3}. See {@link org.seaborne.tdb3.assembler.DatasetAssemblerTDB3}.
+     */
+    public static Dataset assembleDataset(String assemblerFile) {
+        TDB3.init();
+        return (Dataset)AssemblerUtils.build(assemblerFile, VocabTDB3.tDatasetTDB3);
     }
 
     /** Create a dataset that is held in memory and lost when it is released. */
