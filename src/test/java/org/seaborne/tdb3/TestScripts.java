@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 import org.apache.jena.arq.junit.Scripts;
+import org.apache.jena.arq.junit.manifest.ManifestEntry;
 import org.apache.jena.arq.junit.manifest.TestMaker;
 import org.apache.jena.arq.junit.sparql.SparqlTests;
 import org.apache.jena.query.ARQ;
@@ -68,6 +69,11 @@ public class TestScripts {
         // Not investigated; TDB2 differs in the same way.
         "BNODE(str)");
 
+    private static boolean isTDBVariance(ManifestEntry entry) {
+        // Not every entry has a URI or a name, and Set.of rejects null.
+        return Stream.of(entry.getName(), entry.getURI()).anyMatch(x -> x != null && tdbVariances.contains(x));
+    }
+
     private static Dataset dataset;
 
     @BeforeAll
@@ -93,7 +99,7 @@ public class TestScripts {
 
     private static Stream<DynamicNode> tests(String directory, String manifest, String namePrefix) {
         assumeTrue(directory != null, "Location of the Jena test manifests is not set");
-        TestMaker testMaker = entry -> tdbVariances.contains(entry.getName()) || tdbVariances.contains(entry.getURI())
+        TestMaker testMaker = entry -> isTDBVariance(entry)
             ? null
             : SparqlTests.makeSPARQLTestExecOnly(entry, TestScripts::emptyDataset);
         return Scripts.manifestTestFactory(directory + "/" + manifest, namePrefix, testMaker);
