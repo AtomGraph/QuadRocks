@@ -147,16 +147,76 @@ block, so each transaction adds about the size of the indexes to the files. The 
 disk with 27 GB free before it finished. TDB2 needs its bulk loader, or compaction between
 batches, for data of this size.
 
+## Real data and queries: LTLOD
+
+[LTLOD](https://github.com/AtomGraph/LTLOD) is Lithuanian open data as linked data: one named
+graph for each document, and a set of analytical SPARQL queries with `GRAPH` patterns, property
+paths, aggregates, subqueries and `OPTIONAL`. This is the kind of dataset LinkedDataHub serves,
+and the first measurement here that uses named graphs.
+
+`org.seaborne.tdb3.bench.QueryFilesBenchmark` loads RDF files into one store with its bulk
+loader and runs every query of a directory, with one warm-up run and the median of 3, in a JVM
+with a 4 GB heap. It prints the number of results and a checksum of them for each query, so the
+answers of the two stores can be compared:
+
+    java --enable-native-access=ALL-UNNAMED -Xmx4g -cp target/classes:target/test-classes:$(cat target/cp.txt) \
+        org.seaborne.tdb3.bench.QueryFilesBenchmark TDB3 /tmp/ltlod/TDB3 https://linkeddata.lt/ \
+        LTLOD/queries LTLOD/datasets/current/*/*.trig
+
+19 TriG files, 33.0 million quads, everything in memory:
+
+| | TDB2 | TDB3 |
+|---|---|---|
+| Bulk load, quads/s | 319,233 | 242,571 |
+| Bulk load time | 103 s | 136 s, and 34 s compacting |
+| Size on disk | 12.6 GB | 3.1 GB |
+| All 53 queries, sum of medians | 74.0 s | 61.3 s |
+
+All 53 queries gave the same number of results and the same checksum on both stores. 43 of them
+gave no results on either: the data for them (people, parliament membership, elections,
+declarations) was not among the files on the machine. The ten that did:
+
+| Query | Results | TDB2 (ms) | TDB3 (ms) | TDB3 / TDB2 |
+|---|---|---|---|---|
+| wikidata-coverage | 14 | 36,960 | 28,499 | 0.77 |
+| suppliers-under-threshold | 2,093 | 2,209 | 1,920 | 0.87 |
+| legal-entities-top-streets | 20 | 1,098 | 1,231 | 1.12 |
+| procurement-dissolved-suppliers | 22 | 627 | 588 | 0.94 |
+| procurement-on-holidays | 2 | 580 | 629 | 1.08 |
+| procurement-top-suppliers | 20 | 477 | 383 | 0.80 |
+| eu-funds-and-procurement | 1,344 | 476 | 408 | 0.86 |
+| taxes-contractors-with-arrears | 852 | 432 | 402 | 0.93 |
+| taxes-contract-value-vs-paid | 3,259 | 381 | 364 | 0.96 |
+| land-new-companies | 25 | 137 | 120 | 0.88 |
+
+On this workload TDB3 is a little faster than TDB2 on eight of the ten queries (by up to 23%)
+and a little slower on two (by up to 12%), in a quarter of the disk space. TDB2's bulk loader is
+a third faster here.
+
 ## What the storage operations cost
 
-This is why the results are what they are. Measured on the SPO index of the same data:
+This is why the results are what they are. `org.seaborne.tdb3.bench.StorageBenchmark` times the
+operations under a query on the triple table of the 5.2 million triple database, through the
+same interface for both stores:
+
+    java --enable-native-access=ALL-UNNAMED -Xmx8g -cp target/classes:target/test-classes:$(cat target/cp.txt) \
+        org.seaborne.tdb3.bench.StorageBenchmark TDB3 /tmp/bench/TDB3
 
 | Operation | TDB2 (B+Tree, memory mapped) | TDB3 (RocksDB) |
 |---|---|---|
-| Scan, per entry, through the tuple index | 24 ns | about 100 ns |
-| Probe for a subject, about 6 entries, random order | 1.3 - 1.6 us | 2.5 - 3.3 us |
-| Probe for a subject, in key order | 0.9 us | 1.3 us (before cursors kept their place) |
-| Is this triple present, random order | 0.8 us | 2.0 - 2.6 us |
+| Scan of everything, per triple | 19 ns | 81 ns |
+| Probe for a subject (6 triples), random order | 1,230 ns | 2,097 ns |
+| Probe for a subject, in key order | 744 ns | 1,148 ns |
+| Probe for a subject and predicate (2 triples), random order | 1,143 ns | 1,292 ns |
+| Probe for a subject and predicate, in key order | 658 ns | 677 ns |
+| Is this triple present: yes | 738 ns | 1,646 ns |
+| Is this triple present: no | 498 ns | 402 ns |
+| Probe for a predicate and object, first 20 triples, random order | 1,616 ns | 2,334 ns |
+
+The figures are after all the changes below. Probes for a subject and predicate go through PSO
+in TDB3, which is why they are level with TDB2 when they come in key order: that is the case the
+cursors were made for. Finding a triple that is present is the worst case, at over twice TDB2's
+time; finding that one is absent is faster than in TDB2, thanks to the Bloom filters.
 
 And inside RocksDB, called directly:
 
@@ -170,7 +230,7 @@ And inside RocksDB, called directly:
 | Get a key that exists | 1.6 - 2.0 us |
 | Get a key that does not exist (Bloom filter) | 0.4 us |
 
-Stepping a RocksDB iterator costs about 60 ns whatever the caller does, against 24 ns for a whole
+Stepping a RocksDB iterator costs about 60 ns whatever the caller does, against 19 ns for a whole
 B+Tree scan step in TDB2. That is the floor under Q6, Q7 and Q9. A seek costs as much as a dozen
 steps, which is why the order in which a join probes an index matters so much more here than in TDB2.
 
@@ -210,7 +270,12 @@ order through PSO where it was scanned through POS before; I have not looked int
   index in data blocks, `HyperClockCache`, index and filter blocks outside the block cache,
   `ignore_range_deletions`, `pin_data`, no checksum verification, reading at a snapshot or not.
 - Memory-mapped reads of uncompressed tables were much slower (seek 2.3 us, get 82 us).
-- `keyExists`, and `get` into a reused buffer, cost the same as `get`.
+- `keyExists`, and `get` into a reused buffer, cost the same as `get`. Asking whether a triple is
+  present without copying its (empty) value out changed nothing measurable (1,646 against 1,625 ns).
+- Looking a present triple up with a seek instead of a `get` would be about a quarter cheaper, but
+  for an absent triple it would give up the Bloom filter and cost two to three times as much.
+- The scan path above RocksDB has nothing left to trim: 81 ns per triple, of which 67 ns is
+  stepping the iterator and reading the key, and the rest is mostly building the tuple.
 - Writing a bulk load as sorted files instead of through the write-ahead log and the memtable
   gained only 10 - 20% by itself: once the write batch was gone the commit was not the
   bottleneck, keeping the entries sorted was. Sorting each batch once is what made the loader fast.
