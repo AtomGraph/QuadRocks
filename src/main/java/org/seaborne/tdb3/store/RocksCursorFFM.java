@@ -113,7 +113,7 @@ final class RocksCursorFFM extends RocksCursor {
     }
 
     @Override
-    void next() {
+    protected void step() {
         try {
             NEXT.invokeExact(handle);
         } catch (Throwable ex) { throw failure(ex); }

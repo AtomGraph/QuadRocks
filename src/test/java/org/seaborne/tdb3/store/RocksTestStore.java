@@ -54,6 +54,13 @@ final class RocksTestStore implements AutoCloseable {
         return new RocksRangeIndex(transactions, transactions.getDatabase().columnFamily(columnFamily), factory, true);
     }
 
+    /** Commit what has been written, so that it is stored, and begin another write transaction. */
+    void commitAndBegin() {
+        txnSystem.commit();
+        txnSystem.end();
+        txnSystem.begin(ReadWrite.WRITE);
+    }
+
     @Override
     public void close() {
         txnSystem.abort();

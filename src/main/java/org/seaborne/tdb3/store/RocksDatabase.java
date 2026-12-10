@@ -107,7 +107,7 @@ public final class RocksDatabase implements AutoCloseable {
                 path = "/tdb3";
             } else {
                 path = location.getDirectoryPath();
-                Set<String> existing = existingColumnFamilies(path);
+                Set<String> existing = existingColumnFamilies(location);
                 if ( ! existing.isEmpty() ) {
                     List<String> missing = names.stream().filter(n -> ! existing.contains(n)).toList();
                     if ( ! missing.isEmpty() )
@@ -158,15 +158,18 @@ public final class RocksDatabase implements AutoCloseable {
             .setLevelCompactionDynamicLevelBytes(true);
     }
 
-    /** The column families of the database at {@code path}; empty if there is no database. */
-    private static Set<String> existingColumnFamilies(String path) throws RocksDBException {
+    /** The column families of the database at {@code location}; empty if there is no database. */
+    static Set<String> existingColumnFamilies(Location location) {
+        if ( location.isMem() )
+            return Set.of();
+        String path = location.getDirectoryPath();
         if ( ! Files.exists(Path.of(path, "CURRENT")) )
             return Set.of();
         Set<String> names = new LinkedHashSet<>();
         try ( Options options = new Options() ) {
             for ( byte[] name : RocksDB.listColumnFamilies(options, path) )
                 names.add(new String(name, UTF_8));
-        }
+        } catch (RocksDBException ex) { throw TDB3Exception.wrap(ex); }
         return names;
     }
 

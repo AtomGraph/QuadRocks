@@ -43,28 +43,65 @@ class RocksCursor {
     private byte[] keyBytes = new byte[64];
     private ByteBuffer key = ByteBuffer.wrap(keyBytes);
 
+    // Where a finished scan left the cursor: at the first entry at or after "parkedFloor",
+    // which is the entry whose key is in the key buffer, or past the last entry if "parkedAtEnd".
+    // Null when that is not known. See parkedFor.
+    private byte[] parkedFloor = null;
+    private boolean parkedAtEnd = false;
+
     protected RocksCursor(RocksIterator iterator) {
         this.iterator = iterator;
     }
 
-    /** Move to the first entry at or after {@code key}; a null key is the start. */
+    /** Move to the first entry at or after {@code key}; the empty key is the start. */
     final void seek(byte[] key) {
-        if ( key == null )
-            iterator.seekToFirst();
-        else
-            iterator.seek(key);
+        parkedFloor = null;
+        iterator.seek(key);
     }
 
     final void seekToLast() {
+        parkedFloor = null;
         iterator.seekToLast();
     }
 
     final void prev() {
+        parkedFloor = null;
         iterator.prev();
     }
 
-    void next() {
+    final void next() {
+        parkedFloor = null;
+        step();
+    }
+
+    protected void step() {
         iterator.next();
+    }
+
+    /**
+     * Record where a scan has left this cursor: at the first entry at or after
+     * {@code floor}. If that is not past the last entry, the caller has just read
+     * its key with {@link #key()}.
+     */
+    final void park(byte[] floor, boolean atEnd) {
+        parkedFloor = floor;
+        parkedAtEnd = atEnd;
+    }
+
+    /**
+     * Whether this cursor is already at the first entry at or after {@code lower},
+     * so that a scan from {@code lower} can start without a seek.
+     * <p>
+     * That is so when the cursor is known to be at the first entry at or after some
+     * key that is no greater than {@code lower}, and that entry is itself no less
+     * than {@code lower} (or there is no such entry). It happens when scans follow
+     * each other in key order, as the probes of a join do when its input is in the
+     * order of the index: the join then costs a step for each probe, not a seek.
+     */
+    final boolean parkedFor(byte[] lower) {
+        return parkedFloor != null
+            && Arrays.compareUnsigned(parkedFloor, lower) <= 0
+            && ( parkedAtEnd || Arrays.compareUnsigned(lower, 0, lower.length, keyBytes, 0, key.limit()) <= 0 );
     }
 
     /** Whether the cursor is at an entry; if not, it is past the end. */

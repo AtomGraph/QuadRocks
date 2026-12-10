@@ -60,6 +60,10 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
     // The key the cursor is at, once read; null if not read yet, or if there are no more.
     private ByteBuffer storedKey = null;
     private boolean storedDone = false;
+    // How the stored entries ran out: past the last entry, or at an entry at or after "upper".
+    private boolean storedAtEnd = false;
+    /** Whether the range is one a cursor can be left at the end of: it has an end, not before its start. */
+    private final boolean parkable;
 
     // The uncommitted changes in the range, or null if there are none.
     private final Iterator<Map.Entry<byte[], byte[]>> changes;
@@ -67,6 +71,7 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
 
     private X slot = null;
 
+    /** @param cursor at the first stored entry at or after {@code lower} */
     RocksScan(RocksTxn txn, ColumnFamilyHandle cf, RocksCursor cursor, NavigableMap<byte[], byte[]> changes,
               byte[] lower, byte[] upper, boolean withValues, Mapper<X> mapper) {
         this.txn = txn;
@@ -75,14 +80,14 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
         this.upper = upper;
         this.withValues = withValues;
         this.mapper = mapper;
-        cursor.seek(lower);
+        this.parkable = upper != null && Arrays.compareUnsigned(lower, upper) <= 0;
         this.changes = changes == null ? null : range(changes, lower, upper).entrySet().iterator();
     }
 
     private static NavigableMap<byte[], byte[]> range(NavigableMap<byte[], byte[]> map, byte[] lower, byte[] upper) {
-        if ( lower != null && upper != null && Arrays.compareUnsigned(lower, upper) >= 0 )
+        if ( upper != null && Arrays.compareUnsigned(lower, upper) >= 0 )
             return Collections.emptyNavigableMap();
-        if ( lower != null )
+        if ( lower.length > 0 )
             map = map.tailMap(lower, true);
         if ( upper != null )
             map = map.headMap(upper, false);
@@ -130,7 +135,8 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
                 ByteBuffer key = cursor.key();
                 if ( upper == null || compareUnsigned(key, upper) < 0 )
                     storedKey = key;
-            }
+            } else
+                storedAtEnd = true;
             storedDone = ( storedKey == null );
         }
         return storedKey;
@@ -159,6 +165,11 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
     @Override
     public void close() {
         if ( cursor != null ) {
+            // Having passed every stored entry below "upper", the cursor is at the first entry
+            // at or after "upper": a later scan from there on can start without a seek.
+            // That needs the scan to have started at or before "upper".
+            if ( storedDone && parkable )
+                cursor.park(upper, storedAtEnd);
             txn.releaseCursor(cf, cursor);
             cursor = null;
         }

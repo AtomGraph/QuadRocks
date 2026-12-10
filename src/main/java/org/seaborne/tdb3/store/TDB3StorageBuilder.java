@@ -19,6 +19,7 @@ package org.seaborne.tdb3.store;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.apache.jena.atlas.lib.tuple.TupleMap;
@@ -69,15 +70,37 @@ public final class TDB3StorageBuilder {
     private static final String NODE_DATA_SUFFIX = "-data";
 
     /**
+     * The index layout of TDB3: the TDB2 indexes, and predicate-subject (PSO) ones as well.
+     * <p>
+     * A pattern with the predicate fixed is scanned through PSO, in subject order, and
+     * so are the probes of a join on the subject. Those probes are then in key order,
+     * and a probe that follows another in key order costs a step, not a seek (see
+     * {@link RocksCursor#parkedFor}): the join is in effect a merge of two sorted ranges.
+     * <p>
+     * The primary index stays first, and the preference for PSO is expressed by
+     * {@link RankedTupleIndex}, which explains why.
+     */
+    public static final StoreParams DEFAULT_PARAMS = StoreParams.builder("TDB3")
+        .tripleIndexes(new String[] { "SPO", "PSO", "POS", "OSP" })
+        .quadIndexes(new String[] { "GSPO", "GPSO", "GPOS", "GOSP", "SPOG", "PSOG", "POSG", "OSPG" })
+        .build();
+
+    /** Whether an index is in predicate-subject order, by its name. */
+    private static boolean isPredicateSubject(String indexName) {
+        return indexName.contains("PS");
+    }
+
+    /**
      * Open the dataset at {@code location}, creating it if the location is empty.
      *
-     * @param params index layout and cache sizes, or null for the TDB2 defaults
+     * @param params index layout and cache sizes, or null for {@link #DEFAULT_PARAMS}; an
+     *     existing database opened with null keeps the indexes it has
      * @param reorderTransform basic graph pattern optimizer, or null to choose as TDB2 does:
      *     by statistics if the location has a statistics file, otherwise by fixed rules
      */
     public static DatasetGraphTDB build(Location location, StoreParams params, ReorderTransformation reorderTransform) {
         if ( params == null )
-            params = StoreParams.getDftStoreParams();
+            params = existingLayout(location, DEFAULT_PARAMS);
         if ( reorderTransform == null && ! location.isMem() )
             // As TDB2: from the statistics file in the location if there is one.
             reorderTransform = DatabaseOps.chooseReorderTransformation(location);
@@ -102,6 +125,17 @@ public final class TDB3StorageBuilder {
         transactions.attachTo(dsg);
         QC.setFactory(dsg.getContext(), OpExecutorTDB2.OpExecFactoryTDB);
         return dsg;
+    }
+
+    /** {@code params} without the indexes that an existing database at {@code location} lacks. */
+    private static StoreParams existingLayout(Location location, StoreParams params) {
+        Set<String> existing = RocksDatabase.existingColumnFamilies(location);
+        if ( existing.isEmpty() )
+            return params;
+        return StoreParams.builder("TDB3", params)
+            .tripleIndexes(Stream.of(params.getTripleIndexes()).filter(existing::contains).toArray(String[]::new))
+            .quadIndexes(Stream.of(params.getQuadIndexes()).filter(existing::contains).toArray(String[]::new))
+            .build();
     }
 
     private static List<String> columnFamilies(StoreParams params) {
@@ -152,7 +186,8 @@ public final class TDB3StorageBuilder {
     private TupleIndex buildTupleIndex(String primary, String name) {
         TupleMap tupleMap = TupleMap.create(primary, name);
         RecordFactory factory = new RecordFactory(NodeId.SIZE * tupleMap.length(), 0);
-        return new TupleIndexRecord(primary.length(), tupleMap, name, factory, buildRangeIndex(factory, name));
+        TupleIndex index = new TupleIndexRecord(primary.length(), tupleMap, name, factory, buildRangeIndex(factory, name));
+        return new RankedTupleIndex(index, isPredicateSubject(name));
     }
 
     /** The tables above do not use the results of insert and delete, so writes are unchecked. */
