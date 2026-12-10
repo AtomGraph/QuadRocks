@@ -50,13 +50,27 @@ public abstract class RocksTxn implements AutoCloseable {
 
     static final byte[] NO_VALUE = new byte[0];
 
+    /** Cursors kept for one column family once scans are seen to follow each other in key order. */
+    private static final int MAX_IDLE_CURSORS = 4;
+
     protected final RocksDatabase database;
     protected final RocksDB db;
     protected final ReadOptions readOptions = new ReadOptions();
+    /** The first key of any column family. */
+    private static final byte[] START = new byte[0];
+
+    /** The cursors of one column family. */
+    private static final class Cursors {
+        /** Those that no scan is using, most recently used first. */
+        final Deque<RocksCursor> idle = new ArrayDeque<>();
+        int count = 0;
+        /** Whether a scan has ever started from where an earlier scan left a cursor. */
+        boolean reused = false;
+    }
+
     /** Every cursor of this transaction, for closing. */
     private final List<RocksCursor> cursors = new ArrayList<>();
-    /** Cursors that no scan is using, by column family. */
-    private final Map<ColumnFamilyHandle, Deque<RocksCursor>> idleCursors = new IdentityHashMap<>();
+    private final Map<ColumnFamilyHandle, Cursors> cursorsByColumnFamily = new IdentityHashMap<>();
     private boolean closed = false;
 
     private RocksTxn(RocksDatabase database) {
@@ -117,7 +131,9 @@ public abstract class RocksTxn implements AutoCloseable {
      */
     public <X> RocksScan<X> scan(ColumnFamilyHandle cf, byte[] lower, byte[] upper, boolean withValues,
                                  RocksScan.Mapper<X> mapper) {
-        return new RocksScan<>(this, cf, acquireCursor(cf), changes(cf), lower, upper, withValues, mapper);
+        if ( lower == null )
+            lower = START;
+        return new RocksScan<>(this, cf, cursorAt(cf, lower), changes(cf), lower, upper, withValues, mapper);
     }
 
     /** The first key of a column family, or null if it is empty. */
@@ -162,24 +178,47 @@ public abstract class RocksTxn implements AutoCloseable {
     }
 
     /**
-     * A cursor over the stored entries of a column family. Creating a native
-     * iterator costs far more than repositioning one, and a query makes one scan per
-     * join probe, so cursors are reused for the life of the transaction.
+     * A cursor at the first stored entry of a column family at or after {@code lower}.
+     * <p>
+     * Cursors are kept for the life of the transaction, because creating a native
+     * iterator costs far more than moving one. A cursor that an earlier scan left at
+     * the right place is used as it is. Failing that, a few cursors are kept for each
+     * column family instead of always moving the same one: a join with several
+     * patterns on one index probes it at several places in turn, and each place then
+     * keeps its own cursor.
      */
-    private RocksCursor acquireCursor(ColumnFamilyHandle cf) {
+    private RocksCursor cursorAt(ColumnFamilyHandle cf, byte[] lower) {
         checkOpen();
-        Deque<RocksCursor> idle = idleCursors.get(cf);
-        if ( idle != null && ! idle.isEmpty() )
-            return idle.pop();
-        RocksCursor cursor = RocksCursor.create(db.newIterator(cf, readOptions));
-        cursors.add(cursor);
+        Cursors pool = cursorsByColumnFamily.computeIfAbsent(cf, x -> new Cursors());
+        for ( Iterator<RocksCursor> idle = pool.idle.iterator(); idle.hasNext(); ) {
+            RocksCursor cursor = idle.next();
+            if ( cursor.parkedFor(lower) ) {
+                idle.remove();
+                pool.reused = true;
+                return cursor;
+            }
+        }
+        RocksCursor cursor;
+        int limit = pool.reused ? MAX_IDLE_CURSORS : 2;
+        if ( pool.idle.isEmpty() || pool.count < limit ) {
+            cursor = RocksCursor.create(db.newIterator(cf, readOptions));
+            cursors.add(cursor);
+            pool.count++;
+        } else
+            cursor = pool.idle.removeLast();
+        cursor.seek(lower);
         return cursor;
+    }
+
+    /** A cursor over a column family, at no particular place. */
+    private RocksCursor acquireCursor(ColumnFamilyHandle cf) {
+        return cursorAt(cf, START);
     }
 
     /** Return a cursor that is no longer in use. */
     void releaseCursor(ColumnFamilyHandle cf, RocksCursor cursor) {
         if ( ! closed )
-            idleCursors.computeIfAbsent(cf, x -> new ArrayDeque<>()).push(cursor);
+            cursorsByColumnFamily.get(cf).idle.addFirst(cursor);
     }
 
     boolean isClosed() {
@@ -199,7 +238,7 @@ public abstract class RocksTxn implements AutoCloseable {
         closed = true;
         cursors.forEach(RocksCursor::close);
         cursors.clear();
-        idleCursors.clear();
+        cursorsByColumnFamily.clear();
         releaseResources();
         readOptions.close();
     }
