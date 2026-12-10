@@ -14,6 +14,7 @@
  * See the NOTICE file distributed with this work for additional
  * information regarding copyright ownership.
  */
+
 package org.seaborne.tdb3;
 
 import org.apache.jena.sparql.core.DatasetGraph;

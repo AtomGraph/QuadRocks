@@ -37,7 +37,7 @@
   </licenses>
 
   <properties>
-    <java.version>21</java.version>
+    <java.version>25</java.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 
     <ver.jena>6.3.0</ver.jena>
@@ -205,6 +205,25 @@
             <tdb3.testing.tdb2>${jena.testing}/jena-tdb2/testing</tdb3.testing.tdb2>
           </systemPropertyVariables>
         </configuration>
+        <executions>
+          <!-- Scans have two implementations; the default run uses the foreign function one. -->
+          <execution>
+            <id>test-jni-cursor</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <systemPropertyVariables>
+                <tdb3.cursor>jni</tdb3.cursor>
+              </systemPropertyVariables>
+              <includes>
+                <include>**/store/Test*.java</include>
+                <include>**/TestTDB3.java</include>
+                <include>**/TestDatasetGraphTDB3.java</include>
+              </includes>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
 
       <plugin>

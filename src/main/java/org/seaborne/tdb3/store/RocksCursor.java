@@ -14,6 +14,7 @@
  * See the NOTICE file distributed with this work for additional
  * information regarding copyright ownership.
  */
+
 package org.seaborne.tdb3.store;
 
 import java.nio.ByteBuffer;
@@ -24,57 +25,98 @@ import org.rocksdb.RocksIterator;
 import org.seaborne.tdb3.TDB3Exception;
 
 /**
- * A native iterator together with a buffer that receives the key it is
- * positioned at, so that reading a key does not allocate.
+ * A position in the stored entries of a column family: a native iterator, and a
+ * buffer that receives the key it is at, so that reading a key does not allocate.
+ * <p>
+ * This class makes every call through the RocksDB Java API. {@link RocksCursorFFM}
+ * makes the calls that happen for each entry of a scan more cheaply.
  */
-final class RocksCursor {
+class RocksCursor {
 
-    private final RocksIterator iterator;
+    /** A cursor for {@code iterator}, which the cursor then owns. */
+    static RocksCursor create(RocksIterator iterator) {
+        return RocksCursorFFM.AVAILABLE ? new RocksCursorFFM(iterator) : new RocksCursor(iterator);
+    }
+
+    protected final RocksIterator iterator;
     // Large enough for any index key; grows for longer keys.
     private byte[] keyBytes = new byte[64];
     private ByteBuffer key = ByteBuffer.wrap(keyBytes);
 
-    RocksCursor(RocksIterator iterator) {
+    protected RocksCursor(RocksIterator iterator) {
         this.iterator = iterator;
     }
 
-    RocksIterator iterator() {
-        return iterator;
+    /** Move to the first entry at or after {@code key}; a null key is the start. */
+    final void seek(byte[] key) {
+        if ( key == null )
+            iterator.seekToFirst();
+        else
+            iterator.seek(key);
     }
 
-    /** Whether the cursor is at an entry; if not, it is at the end. */
-    boolean isValid() {
-        if ( iterator.isValid() )
+    final void seekToLast() {
+        iterator.seekToLast();
+    }
+
+    final void prev() {
+        iterator.prev();
+    }
+
+    void next() {
+        iterator.next();
+    }
+
+    /** Whether the cursor is at an entry; if not, it is past the end. */
+    final boolean isValid() {
+        if ( atEntry() )
             return true;
         try { iterator.status(); }
         catch (RocksDBException ex) { throw TDB3Exception.wrap(ex); }
         return false;
     }
 
+    protected boolean atEntry() {
+        return iterator.isValid();
+    }
+
     /**
      * The key of the current entry, from position zero to the limit of the buffer.
      * The buffer is overwritten by the next call.
      */
-    ByteBuffer key() {
-        // Copying into an array that is reused is the cheapest way to read a key
-        // through JNI: less than half the cost of a new array or of a direct buffer.
-        int length = iterator.key(keyBytes);
+    final ByteBuffer key() {
+        int length = readKey(keyBytes);
         if ( length > keyBytes.length ) {
             keyBytes = new byte[Math.max(length, 2 * keyBytes.length)];
             key = ByteBuffer.wrap(keyBytes);
-            iterator.key(keyBytes);
+            readKey(keyBytes);
         }
         return key.limit(length);
     }
 
+    /**
+     * Copy the key of the current entry into {@code bytes}, as much as fits,
+     * and return the length of the key.
+     */
+    protected int readKey(byte[] bytes) {
+        // Copying into an array that is reused is the cheapest way to read a key
+        // through JNI: less than half the cost of a new array or of a direct buffer.
+        return iterator.key(bytes);
+    }
+
     /** A copy of the key of the current entry. */
-    byte[] keyBytes() {
+    final byte[] keyBytes() {
         return copy(key());
     }
 
     /** A copy of a key held in a heap buffer, from position zero to the limit. */
     static byte[] copy(ByteBuffer key) {
         return Arrays.copyOf(key.array(), key.limit());
+    }
+
+    /** The value of the current entry. */
+    final byte[] value() {
+        return iterator.value();
     }
 
     void close() {

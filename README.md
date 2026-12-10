@@ -7,7 +7,7 @@ files are replaced by RocksDB column families. Everything above the storage laye
 is TDB2 itself: the query engine working on NodeIds, graph views, prefixes, the
 node cache and the inlining of values.
 
-Requires Java 21. Built against Jena 6.3.0 and RocksDB 11.14.0.
+Requires Java 25. Built against Jena 6.3.0 and RocksDB 11.14.0.
 
 ## Usage
 
@@ -33,6 +33,7 @@ TDB3Factory.release(dataset);
 | `store.RocksDatabase` | The open database: column families and native resources. |
 | `store.RocksTransactions` | Gives each DBOE transaction its `RocksTxn`. |
 | `store.RocksTxn` | The storage view of one transaction. |
+| `store.RocksScan`, `store.RocksCursor` | An ordered scan, and the native iterator under it. |
 | `store.RocksRangeIndex` | A DBOE `RangeIndex` in a column family; used for every tuple index. |
 | `store.RocksNodeTable` | NodeId to RDF term, in a column family. |
 
@@ -41,6 +42,12 @@ writer, serializable. A reader reads a RocksDB snapshot. A writer keeps its
 changes in memory in key order, reads through them, and applies them
 atomically, synced to disk, at commit. RocksDB's write-ahead log provides
 durability and recovery, so the DBOE journal is not used.
+
+Scans step through RocksDB iterators by calling the RocksDB C API with the Java
+foreign function interface, which costs about a third less per entry than the
+RocksDB Java API. If the C API can not be found in the loaded library, or with
+`-Dtdb3.cursor=jni`, the Java API is used instead. Run the JVM with
+`--enable-native-access=ALL-UNNAMED`.
 
 Column families: one per tuple index (`SPO`, `POS`, `OSP`, `GSPO`, ..., `GPU`),
 and two per node table (`nodes`: term hash to NodeId; `nodes-data`: NodeId to term;

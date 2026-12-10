@@ -14,6 +14,7 @@
  * See the NOTICE file distributed with this work for additional
  * information regarding copyright ownership.
  */
+
 package org.seaborne.tdb3.store;
 
 import java.util.ArrayDeque;
@@ -124,7 +125,7 @@ public abstract class RocksTxn implements AutoCloseable {
         RocksCursor cursor = acquireCursor(cf);
         try {
             // Merge the two backwards; a change hides the stored entry with the same key.
-            cursor.iterator().seekToLast();
+            cursor.seekToLast();
             byte[] stored = cursor.isValid() ? cursor.keyBytes() : null;
             Map.Entry<byte[], byte[]> change = next(changed);
             while ( stored != null || change != null ) {
@@ -132,7 +133,7 @@ public abstract class RocksTxn implements AutoCloseable {
                 if ( c > 0 )
                     return stored;
                 if ( c == 0 ) {
-                    cursor.iterator().prev();
+                    cursor.prev();
                     stored = cursor.isValid() ? cursor.keyBytes() : null;
                 }
                 if ( change.getValue() != Write.DELETED )
@@ -159,7 +160,7 @@ public abstract class RocksTxn implements AutoCloseable {
         Deque<RocksCursor> idle = idleCursors.get(cf);
         if ( idle != null && ! idle.isEmpty() )
             return idle.pop();
-        RocksCursor cursor = new RocksCursor(db.newIterator(cf, readOptions));
+        RocksCursor cursor = RocksCursor.create(db.newIterator(cf, readOptions));
         cursors.add(cursor);
         return cursor;
     }

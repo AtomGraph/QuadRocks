@@ -14,6 +14,7 @@
  * See the NOTICE file distributed with this work for additional
  * information regarding copyright ownership.
  */
+
 package org.seaborne.tdb3.store;
 
 import org.apache.jena.atlas.lib.tuple.TupleMap;

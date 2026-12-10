@@ -45,8 +45,10 @@ import org.seaborne.tdb3.TDB3Factory;
 /**
  * Compares TDB3 with TDB2 on the same generated data and the same queries.
  * <p>
- * Usage: {@code Benchmark [products] [directory] [store]}, where {@code store}
- * limits the run to TDB2 or TDB3, for profiling. The data is a product
+ * Usage: {@code Benchmark [products] [directory] [store] [query]}, where
+ * {@code store} limits the run to TDB2 or TDB3 and {@code query} to the query
+ * forms whose names start with it, for profiling. An existing database in the
+ * directory is reused instead of being loaded again. The data is a product
  * catalogue with offers and reviews, about 26 triples per product; the default
  * of 200,000 products gives 5.2 million triples. Both databases are created on
  * disk under the directory, loaded in transactions of the same size, and
@@ -192,6 +194,7 @@ public class Benchmark {
 
         DatasetGraph[] open = new DatasetGraph[1];
         String only = args.length > 2 ? args[2] : null;
+        String queryPrefix = args.length > 3 ? args[3] : "";
         List<Store> stores = Stream.of(
             new Store("TDB2", DatabaseMgr::connectDatasetGraph, () -> {}),
             new Store("TDB3", TDB3Factory::connectDatasetGraph, () -> TDB3Factory.compact(open[0])))
@@ -204,8 +207,9 @@ public class Benchmark {
         for ( Store store : stores ) {
             Path dir = Files.createDirectories(directory.resolve(store.name));
             DatasetGraph dsg = open[0] = store.connect.apply(dir.toString());
+            boolean loaded = Txn.calculateRead(dsg, () -> ! dsg.getDefaultGraph().isEmpty());
             long start = System.nanoTime();
-            long triples = load(dsg, products);
+            long triples = loaded ? 0 : load(dsg, products);
             double loadSeconds = (System.nanoTime() - start) / 1e9;
             start = System.nanoTime();
             store.afterLoad.run();
@@ -215,7 +219,8 @@ public class Benchmark {
 
             Map<String, Timing> timings = new LinkedHashMap<>();
             for ( QueryForm form : queryForms(products) )
-                timings.put(form.name, time(dsg, form));
+                if ( form.name.startsWith(queryPrefix) )
+                    timings.put(form.name, time(dsg, form));
             results.put(store.name, timings);
         }
 
