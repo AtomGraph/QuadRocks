@@ -1,11 +1,11 @@
-# TDB3 performance
+# QuadRocks performance
 
-Measurements of TDB3 against TDB2, what explains them, and what was tried. See the
-[README](README.md) for what TDB3 is.
+Measurements of QuadRocks against TDB2, what explains them, and what was tried. See the
+[README](README.md) for what QuadRocks is.
 
 ## Setup
 
-All figures are from `com.atomgraph.tdb3.bench.Benchmark` (in the test sources) on one machine:
+All figures are from `com.atomgraph.quadrocks.bench.Benchmark` (in the test sources) on one machine:
 Apple M-series, 12 cores, JDK 25, Jena 6.3.0, RocksDB 11.14.0. The data is a generated product
 catalogue with offers and reviews, 26 triples per product, all in the default graph. Both stores
 are on disk. Each query form is run as a batch with different parameters, and the median time of
@@ -30,14 +30,14 @@ To reproduce:
 
     mvn -q test-compile dependency:build-classpath -Dmdep.outputFile=target/cp.txt -Dmdep.includeScope=test
     java --enable-native-access=ALL-UNNAMED -Xmx8g -cp target/classes:target/test-classes:$(cat target/cp.txt) \
-        com.atomgraph.tdb3.bench.Benchmark 200000 /tmp/bench
+        com.atomgraph.quadrocks.bench.Benchmark 200000 /tmp/bench
 
 ## Data that fits in memory
 
 5.2 million triples (200,000 products), both stores in one JVM with an 8 GB heap, 3 warm-up runs
 and then the median of 7.
 
-| Query | Queries per batch | TDB2 (ms) | TDB3 (ms) | TDB3 / TDB2 |
+| Query | Queries per batch | TDB2 (ms) | QuadRocks (ms) | QuadRocks / TDB2 |
 |---|---|---|---|---|
 | Q1 product by subject | 2,000 | 82.7 | 76.7 | 0.93 |
 | Q2 products of a producer | 500 | 89.5 | 108.2 | 1.21 |
@@ -49,19 +49,19 @@ and then the median of 7.
 | Q8 average rating by producer (3-pattern join over everything) | 1 | 1017.4 | 563.3 | 0.55 |
 | Q9 distinct predicates | 1 | 1971.0 | 2350.9 | 1.19 |
 
-| | TDB2 | TDB3 | TDB3, bulk loader |
+| | TDB2 | QuadRocks | QuadRocks, bulk loader |
 |---|---|---|---|
 | Load, triples/s | 144,000 - 160,000 | 157,000 - 181,000 | 185,000 - 209,000 |
 | Size on disk, compacted | 992 MB | 272 MB | 259 MB |
 | Size on disk, as loaded | 7.1 GB | 273 MB | 259 MB |
 
 Load rates are ranges over several runs, in 100,000-triple transactions for the first two columns.
-With 1,000,000-triple transactions TDB2 loaded at 216,000 triples/s and TDB3 at 161,000 in one run.
+With 1,000,000-triple transactions TDB2 loaded at 216,000 triples/s and QuadRocks at 161,000 in one run.
 TDB2 does not reuse the space of superseded blocks until `DatabaseMgr.compact` is run, which took
 36 s here; the query timings above were taken before compaction, and a run after it gave the same
 picture.
 
-In short: TDB3 is level with TDB2 on selective queries, faster on a large join whose input is in
+In short: QuadRocks is level with TDB2 on selective queries, faster on a large join whose input is in
 index order, about twice as slow on queries that read a whole index, comparable to load, and
 3.6 times smaller than a compacted TDB2 database.
 
@@ -70,22 +70,22 @@ index order, about twice as slow on queries that read a whole index, comparable 
 26 million triples (1,000,000 products) in a Docker container with a hard memory limit, which
 covers the Java heap, RocksDB's caches and the page cache that TDB2's memory-mapped files and
 RocksDB's files live in. Each store runs in its own container, on a Docker volume on an SSD,
-loaded with its own bulk loader (TDB2: the phased loader, the default of `tdb2.tdbloader`; TDB3:
-`TDB3Loader`), TDB3 then compacted. 1 warm-up run, then the median of 3.
+loaded with its own bulk loader (TDB2: the phased loader, the default of `tdb2.tdbloader`; QuadRocks:
+`QuadRocksLoader`), QuadRocks then compacted. 1 warm-up run, then the median of 3.
 
-To reproduce, for each of `TDB2-bulk` and `TDB3-bulk`:
+To reproduce, for each of `TDB2-bulk` and `QuadRocks-bulk`:
 
-    src/test/scripts/benchmark-limited-memory.sh TDB3-bulk 1000000 4g 1500m
+    src/test/scripts/benchmark-limited-memory.sh QuadRocks-bulk 1000000 4g 1500m
 
 ### 4 GB container, 1.5 GB heap
 
-| | TDB2 | TDB3 |
+| | TDB2 | QuadRocks |
 |---|---|---|
 | Load, triples/s | 231,228 | 213,847 |
 | Size on disk | 4,351 MB | 1,302 MB |
 | Peak memory of the container | 4.0 GB (the limit) | 2.96 GB |
 
-| Query | TDB2 (ms) | TDB3 (ms) | TDB3 / TDB2 |
+| Query | TDB2 (ms) | QuadRocks (ms) | QuadRocks / TDB2 |
 |---|---|---|---|
 | Q1 product by subject | 81.4 | 86.0 | 1.06 |
 | Q2 products of a producer | 124.9 | 129.5 | 1.04 |
@@ -98,22 +98,22 @@ To reproduce, for each of `TDB2-bulk` and `TDB3-bulk`:
 | Q9 distinct predicates | 8792.4 | 11054.7 | 1.26 |
 
 The picture is the one for data that fits in memory, at five times the size: lookups level,
-scans about twice as slow in TDB3, the large joins faster in TDB3 (Q8 by 2.5 times). TDB2's
+scans about twice as slow in QuadRocks, the large joins faster in QuadRocks (Q8 by 2.5 times). TDB2's
 4.35 GB did not fit in the roughly 2.5 GB left for file caches, but on a fast SSD and with these
-queries that did not hurt it much. TDB3 needed 1 GB less memory for the same work.
+queries that did not hurt it much. QuadRocks needed 1 GB less memory for the same work.
 
 ### 2.5 GB container, 1 GB heap
 
 The same data and method with less memory: about 1.5 GB is left for file caches, a third of
-TDB2's files and a little more than all of TDB3's.
+TDB2's files and a little more than all of QuadRocks'.
 
-| | TDB2 | TDB3 |
+| | TDB2 | QuadRocks |
 |---|---|---|
 | Load, triples/s | 18,894 | 350,725 |
 | Load time | 23 minutes | 74 seconds |
 | Size on disk | 4,351 MB | 1,302 MB |
 
-| Query | TDB2 (ms) | TDB3 (ms) | TDB3 / TDB2 |
+| Query | TDB2 (ms) | QuadRocks (ms) | QuadRocks / TDB2 |
 |---|---|---|---|
 | Q1 product by subject | 81.8 | 90.4 | 1.11 |
 | Q2 products of a producer | 6774.4 | 128.9 | 0.019 |
@@ -125,20 +125,20 @@ TDB2's files and a little more than all of TDB3's.
 | Q8 average rating by producer | 11560.3 | 2621.7 | 0.23 |
 | Q9 distinct predicates | 8730.2 | 12370.1 | 1.42 |
 
-This is where the two part. TDB3's times are those of the 4 GB run, except Q5, which is 2.7
+This is where the two part. QuadRocks' times are those of the 4 GB run, except Q5, which is 2.7
 times slower. TDB2 is unchanged where it reads an index from end to end (Q6, Q7, Q9) and on the
-repeated small lookups of Q1, and between 4 and 75 times slower than TDB3 on everything that
+repeated small lookups of Q1, and between 4 and 75 times slower than QuadRocks on everything that
 probes indexes at random: its pages no longer fit in memory and each probe may read from disk.
 Its bulk load slowed twelve-fold for the same reason. Both stores hit the memory limit; neither
 was killed for it.
 
-One difference from the 4 GB run: by the time the TDB3 half of this run started, the bulk loader
+One difference from the 4 GB run: by the time the QuadRocks half of this run started, the bulk loader
 had been changed to sort each batch once (see "What made a difference"), which is why it loads
 faster here than with more memory. The query times do not depend on how the data was loaded.
 
 ### Loading 26 million triples in ordinary transactions
 
-TDB3 loaded them in 130 transactions of 200,000 triples at 199,640 triples/s into 1,388 MB, in
+QuadRocks loaded them in 130 transactions of 200,000 triples at 199,640 triples/s into 1,388 MB, in
 the 4 GB container.
 
 TDB2 could not do this. It does not reuse the blocks a transaction supersedes until the database
@@ -154,32 +154,32 @@ graph for each document, and a set of analytical SPARQL queries with `GRAPH` pat
 paths, aggregates, subqueries and `OPTIONAL`. This is the kind of dataset LinkedDataHub serves,
 and the first measurement here that uses named graphs.
 
-`com.atomgraph.tdb3.bench.QueryFilesBenchmark` loads RDF files into one store with its bulk
+`com.atomgraph.quadrocks.bench.QueryFilesBenchmark` loads RDF files into one store with its bulk
 loader and runs every query of a directory, with one warm-up run and the median of 3, in a JVM
 with a 4 GB heap. It prints the number of results and a checksum of them for each query, so the
 answers of the two stores can be compared:
 
     java --enable-native-access=ALL-UNNAMED -Xmx4g -cp target/classes:target/test-classes:$(cat target/cp.txt) \
-        com.atomgraph.tdb3.bench.QueryFilesBenchmark TDB3 /tmp/ltlod/TDB3 https://linkeddata.lt/ \
+        com.atomgraph.quadrocks.bench.QueryFilesBenchmark QuadRocks /tmp/ltlod/QuadRocks https://linkeddata.lt/ \
         LTLOD/queries LTLOD/datasets/current/*/*.trig
 
 19 TriG files, 33.0 million quads, everything in memory:
 
-| | TDB2 | TDB3 |
+| | TDB2 | QuadRocks |
 |---|---|---|
 | Bulk load, quads/s | 319,233 | 270,260 |
 | Bulk load time | 103 s | 122 s, and 31 s compacting |
 | Size on disk | 12.6 GB | 3.1 GB |
 | All 53 queries, sum of medians | 74.0 s | 59.2 s |
 
-The TDB3 figures are from the latest run, with everything described below in place; TDB2 was
-run once, at the start. Earlier TDB3 runs took 61.3 s and 62.0 s in total.
+The QuadRocks figures are from the latest run, with everything described below in place; TDB2 was
+run once, at the start. Earlier QuadRocks runs took 61.3 s and 62.0 s in total.
 
 All 53 queries gave the same number of results and the same checksum on both stores. 43 of them
 gave no results on either: the data for them (people, parliament membership, elections,
 declarations) was not among the files on the machine. The ten that did:
 
-| Query | Results | TDB2 (ms) | TDB3 (ms) | TDB3 / TDB2 |
+| Query | Results | TDB2 (ms) | QuadRocks (ms) | QuadRocks / TDB2 |
 |---|---|---|---|---|
 | wikidata-coverage | 14 | 36,960 | 26,739 | 0.72 |
 | suppliers-under-threshold | 2,093 | 2,209 | 1,937 | 0.88 |
@@ -192,7 +192,7 @@ declarations) was not among the files on the machine. The ten that did:
 | taxes-contract-value-vs-paid | 3,259 | 381 | 366 | 0.96 |
 | land-new-companies | 25 | 137 | 136 | 0.99 |
 
-On this workload TDB3 is faster than TDB2 on seven of the ten queries (by up to 28%), level on
+On this workload QuadRocks is faster than TDB2 on seven of the ten queries (by up to 28%), level on
 two and slower on one (by 10%), in a quarter of the disk space. TDB2's bulk loader is 18%
 faster here.
 
@@ -200,12 +200,12 @@ faster here.
 
 The [Berlin SPARQL Benchmark](http://wbsg.informatik.uni-mannheim.de/bizer/berlinsparqlbenchmark/),
 run the standard way: the dataset from the BSBM generator (70,812 products, 24,784,608 triples),
-each store behind a Fuseki server (TDB3 through its assembler), and the BSBM test driver sending
+each store behind a Fuseki server (QuadRocks through its assembler), and the BSBM test driver sending
 the "explore" query mix over HTTP: 50 warm-up mixes, then 500 measured, with 1 client and with
 8. Both stores were given statistics for the optimizer; without them query 5 of the mix ran for
 more than 20 minutes in TDB2 and the run was abandoned. `src/test/scripts/bsbm.sh` does all of this.
 
-| | TDB2 | TDB3 |
+| | TDB2 | QuadRocks |
 |---|---|---|
 | Bulk load, triples/s | 351,500 | 231,377 |
 | Size on disk | 5.0 GB | 1.7 GB |
@@ -220,32 +220,32 @@ The mix is 25 queries, and 99% of its time is query 5, which is run twice ("prod
 this one": products sharing a feature with a given product, with two numeric properties in a
 range). Average times per query:
 
-| | TDB2, 1 client | TDB3, 1 client | TDB2, 8 clients | TDB3, 8 clients |
+| | TDB2, 1 client | QuadRocks, 1 client | TDB2, 8 clients | QuadRocks, 8 clients |
 |---|---|---|---|---|
 | Query 5 | 1,266 ms | 737 ms | 11,287 ms | 1,042 ms |
 | The other ten | 0.35 - 1.6 ms | 0.67 - 3.2 ms | 2.1 - 12 ms | 0.57 - 2.5 ms |
 
-The other queries look slower in TDB3 with one client than they are: run as a mix without
+The other queries look slower in QuadRocks with one client than they are: run as a mix without
 query 5, they take the same time in both builds discussed below (175,000 - 185,000 mixes per hour).
 
 ### Why TDB2 does not gain from more clients
 
 Eight clients got through fewer mixes than one. With eight threads running query 5 in one JVM,
 65% of the samples of their stacks were blocked in `BlockAccessMapped.getByteBuffer`: every read
-of a B+Tree block takes the lock of its file. In TDB3 6% of the samples were blocked, and eight
+of a B+Tree block takes the lock of its file. In QuadRocks 6% of the samples were blocked, and eight
 clients did 5.6 times the work of one.
 
-### Why TDB3 was slower with one client, and what changed
+### Why QuadRocks was slower with one client, and what changed
 
-The first run gave TDB3 1,134 mixes per hour with one client, 19% fewer than TDB2, and 7,385
-with eight. Query 5 took 1,515 ms in TDB3 against 1,185 ms in TDB2 (in process, the same 40
+The first run gave QuadRocks 1,134 mixes per hour with one client, 19% fewer than TDB2, and 7,385
+with eight. Query 5 took 1,515 ms in QuadRocks against 1,185 ms in TDB2 (in process, the same 40
 products in both).
 
 Both stores execute the same plan, and it is a poor one. A filter in the query makes TDB order
 its patterns in three separate blocks, and the first is `?product rdfs:label ?productLabel`
 alone. So for each of the 97,515 things with a label, the features of the given product are read
 again (21 of them), and each is looked up on the candidate. Counting the storage operations of
-one execution in TDB3:
+one execution in QuadRocks:
 
 | | Per execution of query 5 |
 |---|---|
@@ -260,7 +260,7 @@ Hypotheses, and what the experiments said:
 | The time goes on scanning, where RocksDB is slowest | Counts above, times the cost of each operation | No. Scans are about a tenth of the time; the lookups are over half. Each was a native call. |
 | Probes rarely find a cursor in place, and seek | Counts above | True, 0.6% do, but the seeks are a small part of the time. |
 | The two stores choose different plans | Print the executed plan in both | No. The same. |
-| The PSO index sends query 5 the wrong way | Load TDB3 with the TDB2 indexes only | No. 711 ms without PSO, 686 ms with. |
+| The PSO index sends query 5 the wrong way | Load QuadRocks with the TDB2 indexes only | No. 711 ms without PSO, 686 ms with. |
 | The block cache is too small for 25 million triples | Run with 512 MB and with 64 MB | No. 693 and 711 ms, against 686 ms with the default 14.5 GB. |
 
 Two changes followed, both in the storage layer:
@@ -279,9 +279,9 @@ Two changes followed, both in the storage layer:
 | Query 5, mean of 40 | 1 thread | 8 threads |
 |---|---|---|
 | TDB2 | 1,185 ms | 8,600 ms |
-| TDB3 before | 1,515 ms | 1,900 ms |
-| TDB3, lookups by a following cursor | 981 ms | |
-| TDB3, and repeated ranges replayed | 686 ms | 1,068 ms |
+| QuadRocks before | 1,515 ms | 1,900 ms |
+| QuadRocks, lookups by a following cursor | 981 ms | |
+| QuadRocks, and repeated ranges replayed | 686 ms | 1,068 ms |
 
 A first version followed any ascending lookups, and cost the star join of the synthetic
 benchmark (Q3) a third (137 ms against about 100): its lookups ascend but are far apart, one
@@ -291,19 +291,19 @@ other benchmarks are where they were (LTLOD: 59.2 s in total against 61.3 s).
 ### What would help both stores far more
 
 Written with its label pattern last, query 5 returns the same results in 54 ms in TDB2 and
-50 ms in TDB3: twenty times faster. BSBM measures, more than anything else, that TDB does not
+50 ms in QuadRocks: twenty times faster. BSBM measures, more than anything else, that TDB does not
 move that pattern.
 
 ## What the storage operations cost
 
-This is why the results are what they are. `com.atomgraph.tdb3.bench.StorageBenchmark` times the
+This is why the results are what they are. `com.atomgraph.quadrocks.bench.StorageBenchmark` times the
 operations under a query on the triple table of the 5.2 million triple database, through the
 same interface for both stores:
 
     java --enable-native-access=ALL-UNNAMED -Xmx8g -cp target/classes:target/test-classes:$(cat target/cp.txt) \
-        com.atomgraph.tdb3.bench.StorageBenchmark TDB3 /tmp/bench/TDB3
+        com.atomgraph.quadrocks.bench.StorageBenchmark QuadRocks /tmp/bench/QuadRocks
 
-| Operation | TDB2 (B+Tree, memory mapped) | TDB3 (RocksDB) |
+| Operation | TDB2 (B+Tree, memory mapped) | QuadRocks (RocksDB) |
 |---|---|---|
 | Scan of everything, per triple | 19 ns | 81 ns |
 | Probe for a subject (6 triples), random order | 1,230 ns | 2,097 ns |
@@ -315,7 +315,7 @@ same interface for both stores:
 | Probe for a predicate and object, first 20 triples, random order | 1,616 ns | 2,334 ns |
 
 The figures are after all the changes below. Probes for a subject and predicate go through PSO
-in TDB3, which is why they are level with TDB2 when they come in key order: that is the case the
+in QuadRocks, which is why they are level with TDB2 when they come in key order: that is the case the
 cursors were made for. Finding a triple that is present is the worst case, at over twice TDB2's
 time; finding that one is absent is faster than in TDB2, thanks to the Bloom filters.
 
@@ -376,7 +376,7 @@ with caches of different sizes, 5.2 million triples:
 
 So the index and filter blocks are now kept in memory outside the cache (about 1.3 bytes for each
 stored key), and the cache is by default a third of the memory that the Java heap can not take, at
-least 512 MB; `-Dtdb3.blockCacheSize=<bytes>` sets it. It is one cache for all the databases of a
+least 512 MB; `-Dquadrocks.blockCacheSize=<bytes>` sets it. It is one cache for all the databases of a
 JVM. The limited-memory measurements above, and the first LTLOD run, were made before this, with
 512 MB, which was less than the data in both. It made no difference to LTLOD, though: run again with the new
 settings (a cache of 14.7 GB on this machine), the 53 queries took 62.0 s in total against 61.3 s
@@ -388,9 +388,9 @@ small cache tolerable, cost 20 - 35% on point lookups when the cache is ample (2
 Sharing the cache exposed a crash in RocksDB: its periodic statistics thread walks the cache and
 can meet the entries of a database that has just closed. The periodic statistics are turned off.
 
-**Statistics for the optimizer.** `TDB3Factory.optimize` writes the statistics that TDB's
+**Statistics for the optimizer.** `QuadRocksFactory.optimize` writes the statistics that TDB's
 optimizer uses to order the patterns of a query, in place of fixed rules. On the benchmark only
-Q8 changes: 450 to 361 ms in TDB3, and 807 to 604 ms in TDB2 with statistics gathered the same way.
+Q8 changes: 450 to 361 ms in QuadRocks, and 807 to 604 ms in TDB2 with statistics gathered the same way.
 
 The price of PSO is one more index to write: 273 MB instead of 231 MB, and somewhat slower loading
 (157,000 - 176,000 triples/s in ordinary transactions, against 177,000 - 181,000). Q7 became slower (141 to 178 ms). Its pattern is now scanned through PSO, in subject order, where

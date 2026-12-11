@@ -23,13 +23,13 @@
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>com.atomgraph</groupId>
-  <artifactId>tdb3</artifactId>
+  <artifactId>quadrocks</artifactId>
   <version>0.3.0-SNAPSHOT</version>
   <packaging>jar</packaging>
-  <name>TDB3</name>
-  <description>Apache Jena TDB storage on RocksDB</description>
+  <name>QuadRocks</name>
+  <description>RocksDB storage for Apache Jena datasets</description>
 
-  <url>https://github.com/AtomGraph/TDB3</url>
+  <url>https://github.com/AtomGraph/QuadRocks</url>
 
   <organization>
     <name>AtomGraph</name>
@@ -37,8 +37,8 @@
   </organization>
 
   <scm>
-    <url>https://github.com/AtomGraph/TDB3</url>
-    <connection>scm:git:https://github.com/AtomGraph/TDB3.git</connection>
+    <url>https://github.com/AtomGraph/QuadRocks</url>
+    <connection>scm:git:https://github.com/AtomGraph/QuadRocks.git</connection>
   </scm>
 
   <licenses>
@@ -89,7 +89,7 @@
 
   <dependencies>
 
-    <!-- TDB3 is a TDB2 database with RocksDB as the storage layer. -->
+    <!-- QuadRocks is a TDB2 database with RocksDB as the storage layer. -->
     <dependency>
       <groupId>org.apache.jena</groupId>
       <artifactId>jena-tdb2</artifactId>
@@ -115,7 +115,7 @@
       <scope>test</scope>
     </dependency>
 
-    <!-- The Jena test suites that TDB3 is run against. -->
+    <!-- The Jena test suites that QuadRocks is run against. -->
 
     <dependency>
       <groupId>org.apache.jena</groupId>
@@ -155,7 +155,7 @@
       <scope>test</scope>
     </dependency>
 
-    <!-- To test TDB3 as a dataset of a Fuseki server. -->
+    <!-- To test QuadRocks as a dataset of a Fuseki server. -->
     <dependency>
       <groupId>org.apache.jena</groupId>
       <artifactId>jena-fuseki-main</artifactId>
@@ -220,8 +220,8 @@
           <!-- RocksDB is a native library. -->
           <argLine>--enable-native-access=ALL-UNNAMED</argLine>
           <systemPropertyVariables>
-            <tdb3.testing.arq>${jena.testing}/jena-arq/testing</tdb3.testing.arq>
-            <tdb3.testing.tdb2>${jena.testing}/jena-tdb2/testing</tdb3.testing.tdb2>
+            <quadrocks.testing.arq>${jena.testing}/jena-arq/testing</quadrocks.testing.arq>
+            <quadrocks.testing.tdb2>${jena.testing}/jena-tdb2/testing</quadrocks.testing.tdb2>
           </systemPropertyVariables>
         </configuration>
         <executions>
@@ -233,12 +233,12 @@
             </goals>
             <configuration>
               <systemPropertyVariables>
-                <tdb3.cursor>jni</tdb3.cursor>
+                <quadrocks.cursor>jni</quadrocks.cursor>
               </systemPropertyVariables>
               <includes>
                 <include>**/store/Test*.java</include>
-                <include>**/TestTDB3.java</include>
-                <include>**/TestDatasetGraphTDB3.java</include>
+                <include>**/TestQuadRocks.java</include>
+                <include>**/TestDatasetGraphQuadRocks.java</include>
               </includes>
             </configuration>
           </execution>
