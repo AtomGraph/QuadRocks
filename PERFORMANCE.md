@@ -167,10 +167,13 @@ answers of the two stores can be compared:
 
 | | TDB2 | TDB3 |
 |---|---|---|
-| Bulk load, quads/s | 319,233 | 242,571 |
-| Bulk load time | 103 s | 136 s, and 34 s compacting |
+| Bulk load, quads/s | 319,233 | 270,260 |
+| Bulk load time | 103 s | 122 s, and 31 s compacting |
 | Size on disk | 12.6 GB | 3.1 GB |
-| All 53 queries, sum of medians | 74.0 s | 61.3 s |
+| All 53 queries, sum of medians | 74.0 s | 59.2 s |
+
+The TDB3 figures are from the latest run, with everything described below in place; TDB2 was
+run once, at the start. Earlier TDB3 runs took 61.3 s and 62.0 s in total.
 
 All 53 queries gave the same number of results and the same checksum on both stores. 43 of them
 gave no results on either: the data for them (people, parliament membership, elections,
@@ -178,20 +181,20 @@ declarations) was not among the files on the machine. The ten that did:
 
 | Query | Results | TDB2 (ms) | TDB3 (ms) | TDB3 / TDB2 |
 |---|---|---|---|---|
-| wikidata-coverage | 14 | 36,960 | 28,499 | 0.77 |
-| suppliers-under-threshold | 2,093 | 2,209 | 1,920 | 0.87 |
-| legal-entities-top-streets | 20 | 1,098 | 1,231 | 1.12 |
-| procurement-dissolved-suppliers | 22 | 627 | 588 | 0.94 |
-| procurement-on-holidays | 2 | 580 | 629 | 1.08 |
-| procurement-top-suppliers | 20 | 477 | 383 | 0.80 |
-| eu-funds-and-procurement | 1,344 | 476 | 408 | 0.86 |
-| taxes-contractors-with-arrears | 852 | 432 | 402 | 0.93 |
-| taxes-contract-value-vs-paid | 3,259 | 381 | 364 | 0.96 |
-| land-new-companies | 25 | 137 | 120 | 0.88 |
+| wikidata-coverage | 14 | 36,960 | 26,739 | 0.72 |
+| suppliers-under-threshold | 2,093 | 2,209 | 1,937 | 0.88 |
+| legal-entities-top-streets | 20 | 1,098 | 1,097 | 1.00 |
+| procurement-dissolved-suppliers | 22 | 627 | 597 | 0.95 |
+| procurement-on-holidays | 2 | 580 | 637 | 1.10 |
+| procurement-top-suppliers | 20 | 477 | 387 | 0.81 |
+| eu-funds-and-procurement | 1,344 | 476 | 389 | 0.82 |
+| taxes-contractors-with-arrears | 852 | 432 | 401 | 0.93 |
+| taxes-contract-value-vs-paid | 3,259 | 381 | 366 | 0.96 |
+| land-new-companies | 25 | 137 | 136 | 0.99 |
 
-On this workload TDB3 is a little faster than TDB2 on eight of the ten queries (by up to 23%)
-and a little slower on two (by up to 12%), in a quarter of the disk space. TDB2's bulk loader is
-a third faster here.
+On this workload TDB3 is faster than TDB2 on seven of the ten queries (by up to 28%), level on
+two and slower on one (by 10%), in a quarter of the disk space. TDB2's bulk loader is 18%
+faster here.
 
 ## BSBM
 
@@ -374,8 +377,8 @@ with caches of different sizes, 5.2 million triples:
 So the index and filter blocks are now kept in memory outside the cache (about 1.3 bytes for each
 stored key), and the cache is by default a third of the memory that the Java heap can not take, at
 least 512 MB; `-Dtdb3.blockCacheSize=<bytes>` sets it. It is one cache for all the databases of a
-JVM. The limited-memory and LTLOD measurements above were made before this, with 512 MB, which
-was less than the data in both. It made no difference to LTLOD, though: run again with the new
+JVM. The limited-memory measurements above, and the first LTLOD run, were made before this, with
+512 MB, which was less than the data in both. It made no difference to LTLOD, though: run again with the new
 settings (a cache of 14.7 GB on this machine), the 53 queries took 62.0 s in total against 61.3 s
 before, each within 13% of its earlier time. Those queries were not short of cache. The limited-memory
 runs have not been repeated. Partitioned index and filter blocks, the other way to make a
@@ -433,6 +436,8 @@ comparisons, when the values do not arrive in order.
 
 - Data much larger than memory, or on slow disks. The limited-memory runs above only go as far as data
   a few times the size of the memory left for caches, on an SSD.
-- Concurrent readers and writers.
-- Named graphs: the benchmark uses the default graph only.
+- Readers while a writer is active. BSBM with 8 clients is the only measurement of concurrent
+  readers.
+- Named graphs under the synthetic benchmark and BSBM, which use the default graph only; LTLOD
+  is the one measurement with named graphs.
 
