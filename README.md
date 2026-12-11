@@ -130,6 +130,10 @@ RocksDB Java API. If the C API can not be found in the loaded library, or with
 `-Dtdb3.cursor=jni`, the Java API is used instead. Run the JVM with
 `--enable-native-access=ALL-UNNAMED`.
 
+Column families: one per tuple index (`SPO`, `PSO`, `POS`, `OSP`, `GSPO`, ..., `GPU`),
+and two per node table (`nodes`: term hash to NodeId; `nodes-data`: NodeId to term;
+likewise `prefixes`).
+
 ### Compaction
 
 RocksDB compacts by itself, in the background, all the time: data that has been overwritten or
@@ -138,10 +142,6 @@ no compaction has to be run to get space back. This is unlike TDB2, where the sp
 superseded blocks comes back only when `DatabaseMgr.compact` is run. `TDB3Factory.compact`
 (and `optimize`, which calls it) asks RocksDB for a full compaction at once, which is worth
 doing after a bulk load; it is never required.
-
-Column families: one per tuple index (`SPO`, `PSO`, `POS`, `OSP`, `GSPO`, ..., `GPU`),
-and two per node table (`nodes`: term hash to NodeId; `nodes-data`: NodeId to term;
-likewise `prefixes`).
 
 ## Tests
 
