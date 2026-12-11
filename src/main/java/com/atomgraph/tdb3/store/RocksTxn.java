@@ -17,6 +17,7 @@
 
 package com.atomgraph.tdb3.store;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,12 +46,26 @@ import com.atomgraph.tdb3.TDB3Exception;
  * transaction coordinator allows one writer at a time, so writers never conflict.
  * <p>
  * A transaction belongs to one thread at a time.
+ * <p>
+ * The transaction keeps hold of some of the keys it is given, as the bounds of
+ * scans and the keys of lookups, to recognise a later request that continues or
+ * repeats an earlier one. A caller must not change a key array after passing it in.
  */
 public abstract class RocksTxn implements AutoCloseable {
 
     // Maps keyed by column family are identity maps: ColumnFamilyHandle.hashCode is a native call.
 
     static final byte[] NO_VALUE = new byte[0];
+
+    /** Ranges remembered for each column family: see RangeMemo. */
+    private static final int RECENT_RANGES = 4;
+
+    /** Lookups in ascending order before a cursor starts to follow them. */
+    private static final int LOOKUP_RUN = 2;
+    /** Entries to step over to reach a key before seeking instead. */
+    private static final int LOOKUP_STEPS = 32;
+    /** Lookups after which to check whether following the run is paying off. */
+    private static final int LOOKUP_WINDOW = 64;
 
     /** Cursors kept for one column family once scans are seen to follow each other in key order. */
     private static final int MAX_IDLE_CURSORS = 4;
@@ -68,6 +83,35 @@ public abstract class RocksTxn implements AutoCloseable {
         int count = 0;
         /** Whether a scan has ever started from where an earlier scan left a cursor. */
         boolean reused = false;
+
+        /** What is remembered of the ranges scanned most recently. */
+        final RangeMemo[] memos = new RangeMemo[RECENT_RANGES];
+        int oldestMemo = 0;
+
+        /** The memo of a range, which is a new one unless the range was scanned recently. */
+        RangeMemo memo(byte[] lower, byte[] upper) {
+            for ( RangeMemo memo : memos ) {
+                if ( memo != null && memo.isFor(lower, upper) ) {
+                    memo.requested();
+                    return memo;
+                }
+            }
+            RangeMemo memo = memos[oldestMemo] = new RangeMemo(lower, upper);
+            oldestMemo = ( oldestMemo + 1 ) % RECENT_RANGES;
+            return memo;
+        }
+
+        // Lookups (see contains).
+        /** The cursor that follows a run of ascending lookups; created when there is one. */
+        RocksCursor lookup = null;
+        byte[] lastLookup = null;
+        /** How many lookups in a row have been for a key a little greater than the one before. */
+        int nearLookups = 0;
+        boolean followingLookups = false;
+        /** Lookups answered by the cursor since the last check, and how many of them needed a seek. */
+        int lookupsFollowed = 0, lookupSeeks = 0;
+        /** Lookups still to answer by a get before following a run again, and how many that is next time. */
+        int lookupsToSkip = 0, lookupPenalty = LOOKUP_WINDOW;
     }
 
     /** Every cursor of this transaction, for closing. */
@@ -93,8 +137,107 @@ public abstract class RocksTxn implements AutoCloseable {
     /** The value for {@code key}, or null if there is none. A key stored without a value has an empty value. */
     public abstract byte[] get(ColumnFamilyHandle cf, byte[] key);
 
+    /**
+     * Whether {@code key} is stored.
+     * <p>
+     * A lookup is normally a get, which a Bloom filter makes cheap when the key is absent.
+     * But a join often asks for many keys in ascending order, close together: every object
+     * of one subject and predicate in turn, then the same for the next subject. A cursor that
+     * follows such a run answers most of the lookups by stepping forward a few entries, or
+     * without moving at all, where each get is a native call.
+     */
     public boolean contains(ColumnFamilyHandle cf, byte[] key) {
-        return get(cf, key) != null;
+        checkOpen();
+        NavigableMap<byte[], byte[]> changed = changes(cf);
+        if ( changed != null ) {
+            byte[] value = changed.get(key);
+            if ( value != null )
+                return value != Write.DELETED;
+        }
+        Cursors pool = cursorsByColumnFamily.computeIfAbsent(cf, x -> new Cursors());
+        trackLookup(pool, key);
+        if ( pool.followingLookups )
+            return containsFollowing(cf, pool, key);
+        if ( pool.lookupsToSkip > 0 )
+            pool.lookupsToSkip--;
+        return containsStored(cf, key);
+    }
+
+    /**
+     * Decide whether a cursor should follow the lookups. It starts to when a few lookups in a row
+     * are each for a key a little greater than the one before, agreeing with it in the first half: the
+     * same subject and predicate with another object, say. Once following, it goes on while the keys
+     * ascend, near or far, since the next group of near keys is then one seek away.
+     */
+    private static void trackLookup(Cursors pool, byte[] key) {
+        byte[] last = pool.lastLookup;
+        pool.lastLookup = key;
+        int mismatch = last == null ? -1 : Arrays.mismatch(last, key);
+        boolean ascending = mismatch >= 0 && mismatch < Math.min(last.length, key.length)
+            && Byte.compareUnsigned(last[mismatch], key[mismatch]) < 0;
+        if ( ! ascending ) {
+            pool.followingLookups = false;
+            pool.nearLookups = 0;
+            return;
+        }
+        if ( mismatch >= key.length / 2 )
+            pool.nearLookups++;
+        else if ( ! pool.followingLookups )
+            pool.nearLookups = 0;
+        if ( ! pool.followingLookups && pool.nearLookups >= LOOKUP_RUN && pool.lookupsToSkip == 0 )
+            pool.followingLookups = true;
+    }
+
+    /** Whether {@code key} is among the stored entries, by a get. */
+    protected abstract boolean containsStored(ColumnFamilyHandle cf, byte[] key);
+
+    /** Answer a lookup that is part of a run of ascending lookups, with the cursor that follows the run. */
+    private boolean containsFollowing(ColumnFamilyHandle cf, Cursors pool, byte[] key) {
+        // Every so often, see whether it is paying off: if most lookups needed a seek, go back to gets for a while.
+        if ( ++pool.lookupsFollowed == LOOKUP_WINDOW ) {
+            if ( 2 * pool.lookupSeeks > LOOKUP_WINDOW ) {
+                pool.followingLookups = false;
+                pool.nearLookups = 0;
+                pool.lookupsToSkip = pool.lookupPenalty;
+                pool.lookupPenalty = Math.min(2 * pool.lookupPenalty, 1 << 16);
+            } else
+                pool.lookupPenalty = LOOKUP_WINDOW;
+            pool.lookupsFollowed = 0;
+            pool.lookupSeeks = 0;
+        }
+        RocksCursor cursor = pool.lookup;
+        if ( cursor == null ) {
+            cursor = pool.lookup = RocksCursor.create(db.newIterator(cf, readOptions));
+            cursors.add(cursor);
+        }
+        // Already at the first entry at or after the key: the answer is there to read.
+        if ( cursor.parkedFor(key) ) {
+            return cursor.parkedAt(key);
+        }
+        // A little before the key: step up to it.
+        if ( cursor.parkedJustBefore(key) ) {
+            for ( int i = 0; i < LOOKUP_STEPS; i++ ) {
+                cursor.next();
+                if ( ! cursor.isValid() ) {
+                    cursor.park(key, true);
+                    return false;
+                }
+                ByteBuffer at = cursor.key();
+                int c = Arrays.compareUnsigned(at.array(), 0, at.limit(), key, 0, key.length);
+                if ( c >= 0 ) {
+                    cursor.park(key, false);
+                    return c == 0;
+                }
+            }
+        }
+        // Too far, or the wrong side: move there. That costs about as much as a get, and more than a get
+        // for an absent key, so a run that needs it for most lookups is not worth following.
+        cursor.seek(key);
+        boolean valid = cursor.isValid();
+        boolean found = valid && cursor.key().limit() == key.length && Arrays.equals(cursor.key().array(), 0, key.length, key, 0, key.length);
+        cursor.park(key, ! valid);
+        pool.lookupSeeks++;
+        return found;
     }
 
     /** Store {@code key}; a null {@code value} stores the key alone. */
@@ -133,9 +276,15 @@ public abstract class RocksTxn implements AutoCloseable {
      */
     public <X> RocksScan<X> scan(ColumnFamilyHandle cf, byte[] lower, byte[] upper, boolean withValues,
                                  RocksScan.Mapper<X> mapper) {
+        checkOpen();
         if ( lower == null )
             lower = START;
-        return new RocksScan<>(this, cf, cursorAt(cf, lower), changes(cf), lower, upper, withValues, mapper);
+        // A range with an end may be one that is asked for repeatedly: see RangeMemo.
+        RangeMemo memo = upper == null ? null : cursorsByColumnFamily.computeIfAbsent(cf, x -> new Cursors()).memo(lower, upper);
+        if ( memo != null && memo.canReplay(withValues) ) {
+            return new RocksScan<>(this, cf, null, memo, changes(cf), lower, upper, withValues, mapper);
+        }
+        return new RocksScan<>(this, cf, cursorAt(cf, lower), memo, changes(cf), lower, upper, withValues, mapper);
     }
 
     /** The first key of a column family, or null if it is empty. */
@@ -267,8 +416,14 @@ public abstract class RocksTxn implements AutoCloseable {
         public byte[] get(ColumnFamilyHandle cf, byte[] key) {
             checkOpen();
             try {
-                return db.get(cf, readOptions, key);
+                byte[] v = db.get(cf, readOptions, key);
+                return v;
             } catch (RocksDBException ex) { throw TDB3Exception.wrap(ex); }
+        }
+
+        @Override
+        protected boolean containsStored(ColumnFamilyHandle cf, byte[] key) {
+            return get(cf, key) != null;
         }
 
         @Override
@@ -375,6 +530,13 @@ public abstract class RocksTxn implements AutoCloseable {
                 return value == DELETED ? null : value;
             try {
                 return db.get(cf, readOptions, key);
+            } catch (RocksDBException ex) { throw TDB3Exception.wrap(ex); }
+        }
+
+        @Override
+        protected boolean containsStored(ColumnFamilyHandle cf, byte[] key) {
+            try {
+                return db.get(cf, readOptions, key) != null;
             } catch (RocksDBException ex) { throw TDB3Exception.wrap(ex); }
         }
 

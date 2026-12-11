@@ -18,9 +18,11 @@
 package com.atomgraph.tdb3.store;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.NoSuchElementException;
@@ -55,9 +57,17 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
     private final boolean withValues;
     private final Mapper<X> mapper;
 
-    // The stored entries. The cursor is null once the scan has finished.
+    // The stored entries come from a cursor, or are replayed from "memo".
+    // When they come from a cursor they may be recorded into "memo".
     private RocksCursor cursor;
-    // The key the cursor is at, once read; null if not read yet, or if there are no more.
+    private final RangeMemo memo;
+    private final boolean replaying;
+    private int replayed = 0;
+    // The stored entries read so far, if they are being recorded; null if not.
+    private List<byte[]> recordedKeys = null, recordedValues = null;
+
+    private boolean finished = false;
+    // The key of the stored entry the scan is at, once read; null if not read yet, or if there are no more.
     private ByteBuffer storedKey = null;
     private boolean storedDone = false;
     // How the stored entries ran out: past the last entry, or at an entry at or after "upper".
@@ -71,12 +81,21 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
 
     private X slot = null;
 
-    /** @param cursor at the first stored entry at or after {@code lower} */
-    RocksScan(RocksTxn txn, ColumnFamilyHandle cf, RocksCursor cursor, NavigableMap<byte[], byte[]> changes,
+    /**
+     * @param cursor at the first stored entry at or after {@code lower}; null to replay the stored entries from {@code memo}
+     * @param memo what the transaction remembers of this range, or null
+     */
+    RocksScan(RocksTxn txn, ColumnFamilyHandle cf, RocksCursor cursor, RangeMemo memo, NavigableMap<byte[], byte[]> changes,
               byte[] lower, byte[] upper, boolean withValues, Mapper<X> mapper) {
         this.txn = txn;
         this.cf = cf;
         this.cursor = cursor;
+        this.memo = memo;
+        this.replaying = ( cursor == null );
+        if ( ! replaying && memo != null && memo.shouldRecord(withValues) ) {
+            recordedKeys = new ArrayList<>();
+            recordedValues = withValues ? new ArrayList<>() : null;
+        }
         this.upper = upper;
         this.withValues = withValues;
         this.mapper = mapper;
@@ -98,7 +117,7 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
     public boolean hasNext() {
         if ( slot != null )
             return true;
-        if ( cursor == null )
+        if ( finished )
             return false;
         if ( txn.isClosed() )
             throw new TransactionException("Iterator used after its transaction finished");
@@ -112,7 +131,7 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
             }
             int c = stored == null ? 1 : change == null ? -1 : compareUnsigned(stored, change.getKey());
             if ( c < 0 ) {
-                slot = mapper.map(stored, withValues ? cursor.value() : null);
+                slot = mapper.map(stored, withValues ? storedValue() : null);
                 nextStored();
                 return true;
             }
@@ -128,13 +147,19 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
         }
     }
 
-    /** The key of the stored entry the cursor is at, or null if there are no more in range. */
+    /** The key of the stored entry the scan is at, or null if there are no more in range. */
     private ByteBuffer storedKey() {
         if ( storedKey == null && ! storedDone ) {
-            if ( cursor.isValid() ) {
+            if ( replaying ) {
+                if ( replayed < memo.size() )
+                    storedKey = ByteBuffer.wrap(memo.key(replayed));
+            } else if ( cursor.isValid() ) {
                 ByteBuffer key = cursor.key();
-                if ( upper == null || compareUnsigned(key, upper) < 0 )
+                if ( upper == null || compareUnsigned(key, upper) < 0 ) {
                     storedKey = key;
+                    if ( recordedKeys != null )
+                        record(key);
+                }
             } else
                 storedAtEnd = true;
             storedDone = ( storedKey == null );
@@ -142,8 +167,27 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
         return storedKey;
     }
 
+    private void record(ByteBuffer key) {
+        if ( recordedKeys.size() == RangeMemo.MAX_ENTRIES ) {
+            memo.tooLarge();
+            recordedKeys = recordedValues = null;
+            return;
+        }
+        recordedKeys.add(RocksCursor.copy(key));
+        if ( recordedValues != null )
+            recordedValues.add(cursor.value());
+    }
+
+    private byte[] storedValue() {
+        return replaying ? memo.value(replayed) : cursor.value();
+    }
+
     private void nextStored() {
-        cursor.next();
+        if ( replaying )
+            replayed++;
+        else {
+            cursor.next();
+        }
         storedKey = null;
     }
 
@@ -164,7 +208,13 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
     /** Close the scan; it then has no more elements. */
     @Override
     public void close() {
+        if ( finished )
+            return;
+        finished = true;
+        slot = null;
         if ( cursor != null ) {
+            if ( recordedKeys != null && storedDone )
+                memo.remember(recordedKeys, recordedValues);
             // Having passed every stored entry below "upper", the cursor is at the first entry
             // at or after "upper": a later scan from there on can start without a seek.
             // That needs the scan to have started at or before "upper".
@@ -173,6 +223,5 @@ public final class RocksScan<X> implements IteratorCloseable<X>, AutoCloseable {
             txn.releaseCursor(cf, cursor);
             cursor = null;
         }
-        slot = null;
     }
 }

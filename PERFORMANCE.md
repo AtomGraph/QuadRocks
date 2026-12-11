@@ -193,6 +193,104 @@ On this workload TDB3 is a little faster than TDB2 on eight of the ten queries (
 and a little slower on two (by up to 12%), in a quarter of the disk space. TDB2's bulk loader is
 a third faster here.
 
+## BSBM
+
+The [Berlin SPARQL Benchmark](http://wbsg.informatik.uni-mannheim.de/bizer/berlinsparqlbenchmark/),
+run the standard way: the dataset from the BSBM generator (70,812 products, 24,784,608 triples),
+each store behind a Fuseki server (TDB3 through its assembler), and the BSBM test driver sending
+the "explore" query mix over HTTP: 50 warm-up mixes, then 500 measured, with 1 client and with
+8. Both stores were given statistics for the optimizer; without them query 5 of the mix ran for
+more than 20 minutes in TDB2 and the run was abandoned. `src/test/scripts/bsbm.sh` does all of this.
+
+| | TDB2 | TDB3 |
+|---|---|---|
+| Bulk load, triples/s | 351,500 | 231,377 |
+| Size on disk | 5.0 GB | 1.7 GB |
+| Statistics | 49 s | 23 s, with a compaction |
+| **1 client, query mixes per hour** | **1,409** | **2,386** |
+| **8 clients, query mixes per hour** | **1,263** | **13,466** |
+
+The BSBM qualification tool compared the results of the two stores for the nine query types it
+checks (50 mixes): all identical.
+
+The mix is 25 queries, and 99% of its time is query 5, which is run twice ("products similar to
+this one": products sharing a feature with a given product, with two numeric properties in a
+range). Average times per query:
+
+| | TDB2, 1 client | TDB3, 1 client | TDB2, 8 clients | TDB3, 8 clients |
+|---|---|---|---|---|
+| Query 5 | 1,266 ms | 737 ms | 11,287 ms | 1,042 ms |
+| The other ten | 0.35 - 1.6 ms | 0.67 - 3.2 ms | 2.1 - 12 ms | 0.57 - 2.5 ms |
+
+The other queries look slower in TDB3 with one client than they are: run as a mix without
+query 5, they take the same time in both builds discussed below (175,000 - 185,000 mixes per hour).
+
+### Why TDB2 does not gain from more clients
+
+Eight clients got through fewer mixes than one. With eight threads running query 5 in one JVM,
+65% of the samples of their stacks were blocked in `BlockAccessMapped.getByteBuffer`: every read
+of a B+Tree block takes the lock of its file. In TDB3 6% of the samples were blocked, and eight
+clients did 5.6 times the work of one.
+
+### Why TDB3 was slower with one client, and what changed
+
+The first run gave TDB3 1,134 mixes per hour with one client, 19% fewer than TDB2, and 7,385
+with eight. Query 5 took 1,515 ms in TDB3 against 1,185 ms in TDB2 (in process, the same 40
+products in both).
+
+Both stores execute the same plan, and it is a poor one. A filter in the query makes TDB order
+its patterns in three separate blocks, and the first is `?product rdfs:label ?productLabel`
+alone. So for each of the 97,515 things with a label, the features of the given product are read
+again (21 of them), and each is looked up on the candidate. Counting the storage operations of
+one execution in TDB3:
+
+| | Per execution of query 5 |
+|---|---|
+| "Is this triple present?" | 2,128,000, of which 14,000 found |
+| Scans started | 129,800, of which 735 without a seek |
+| Entries read by scans | 2,258,000 |
+
+Hypotheses, and what the experiments said:
+
+| Hypothesis | Experiment | Result |
+|---|---|---|
+| The time goes on scanning, where RocksDB is slowest | Counts above, times the cost of each operation | No. Scans are about a tenth of the time; the lookups are over half. Each was a native call. |
+| Probes rarely find a cursor in place, and seek | Counts above | True, 0.6% do, but the seeks are a small part of the time. |
+| The two stores choose different plans | Print the executed plan in both | No. The same. |
+| The PSO index sends query 5 the wrong way | Load TDB3 with the TDB2 indexes only | No. 711 ms without PSO, 686 ms with. |
+| The block cache is too small for 25 million triples | Run with 512 MB and with 64 MB | No. 693 and 711 ms, against 686 ms with the default 14.5 GB. |
+
+Two changes followed, both in the storage layer:
+
+- **Lookups in ascending order are answered by a cursor that follows them.** The lookups above
+  come in key order, 21 for one candidate and then 21 for the next. A cursor at the first entry
+  at or after a key answers the lookup for that key, and for every key up to the entry it is
+  at, without a native call; the next keys cost a few steps. A lookup is otherwise still a get,
+  which a Bloom filter makes cheap for an absent key: a cursor starts following only after
+  lookups that are close together, and gives up when most of them need a seek.
+- **A small range scanned repeatedly is replayed from memory.** The 21 features of the given
+  product were being read 97,515 times. From the second request for a range, the transaction
+  records its stored entries if there are at most 64, and replays them from then on. The stored
+  entries do not change during a transaction.
+
+| Query 5, mean of 40 | 1 thread | 8 threads |
+|---|---|---|
+| TDB2 | 1,185 ms | 8,600 ms |
+| TDB3 before | 1,515 ms | 1,900 ms |
+| TDB3, lookups by a following cursor | 981 ms | |
+| TDB3, and repeated ranges replayed | 686 ms | 1,068 ms |
+
+A first version followed any ascending lookups, and cost the star join of the synthetic
+benchmark (Q3) a third (137 ms against about 100): its lookups ascend but are far apart, one
+subject each. Requiring lookups that are close together to start with put that right, and the
+other benchmarks are where they were (LTLOD: 59.2 s in total against 61.3 s).
+
+### What would help both stores far more
+
+Written with its label pattern last, query 5 returns the same results in 54 ms in TDB2 and
+50 ms in TDB3: twenty times faster. BSBM measures, more than anything else, that TDB does not
+move that pattern.
+
 ## What the storage operations cost
 
 This is why the results are what they are. `com.atomgraph.tdb3.bench.StorageBenchmark` times the
@@ -248,6 +346,7 @@ In the order the changes were made; Q6 and Q8 are the scan and join queries abov
 | Step and read keys through the RocksDB C API with the foreign function interface | 100 to 67 ns per entry. Q6 1040 ms, Q7 164 to 141 ms. |
 | PSO index, and cursors that stay where a scan left them | Q8 563 ms. See below. |
 | Index and Bloom filter blocks kept in memory outside the block cache; block cache sized from the machine's memory and shared by all databases of the JVM | Matters when the cache is small for the data. With a 64 MB cache and 5.2 million triples: finding a triple that is present 49.8 us to 3.7 us. With an ample cache: unchanged. See below. |
+| Lookups in ascending order answered by a cursor that follows them; small ranges scanned repeatedly replayed from memory | BSBM, 1 client: 1,134 to 2,386 query mixes per hour; 8 clients: 7,385 to 13,466. See BSBM above. |
 | Bulk loader: entries wait unsorted and each batch is sorted once, in parallel for each index, instead of being kept sorted as they arrive | Bulk load of 5.2 million triples 185,000 - 209,000 to 316,000 triples/s (TDB2's bulk loader in the same run: 345,000). 26 million in the 2.5 GB container: 351,000. |
 
 **Joins as merges.** TDB joins by taking each solution so far and probing an index for the next
@@ -307,6 +406,7 @@ comparisons, when the values do not arrive in order.
   present without copying its (empty) value out changed nothing measurable (1,646 against 1,625 ns).
 - Looking a present triple up with a seek instead of a `get` would be about a quarter cheaper, but
   for an absent triple it would give up the Bloom filter and cost two to three times as much.
+  (Lookups that come in runs of nearby keys are another matter: see BSBM.)
 - The scan path above RocksDB has nothing left to trim: 81 ns per triple, of which 67 ns is
   stepping the iterator and reading the key, and the rest is mostly building the tuple.
 - Writing a bulk load as sorted files instead of through the write-ahead log and the memtable
@@ -322,6 +422,12 @@ comparisons, when the values do not arrive in order.
   index, not as S, P, O. TDB2 never notices, because such a pattern always goes to the first index,
   SPO. With PSO listed first, TDB2 with its own storage gives wrong answers for patterns with
   variables inside triple terms. `RankedTupleIndex` keeps such patterns on the primary index.
+
+- Every read of a block of a memory-mapped TDB2 file takes the lock of the file
+  (`BlockAccessMapped.getByteBuffer`). Queries that read many blocks do not run in parallel: eight
+  clients running BSBM got through less than one did.
+- TDB orders the patterns of a query within blocks that filters divide it into. BSBM query 5 takes
+  1.2 s as written and 54 ms with one pattern moved to the end.
 
 ## Not measured yet
 
