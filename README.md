@@ -152,10 +152,11 @@ Measured against TDB2 on generated data; details, method and everything that was
 | | TDB3 compared with TDB2 |
 |---|---|
 | A real workload: [LTLOD](https://github.com/AtomGraph/LTLOD), 33 million quads, 53 queries | Same answers; 17% less time in total; a quarter of the disk space |
+| [BSBM](PERFORMANCE.md#bsbm), 25 million triples, through Fuseki | 1.7 times the query mixes per hour with 1 client, 10.7 times with 8; same results |
 | Lookups and selective queries | Level (within 25% either way) |
 | Large joins whose input is in index order | 1.8 - 2.5 times faster |
 | Queries that read a whole index | About 2 times slower |
-| Bulk load | About the same with enough memory (316,000 against 345,000 triples/s); 18 times faster when memory is short |
+| Bulk load | Slower with enough memory (by 5 - 35% in different runs); 18 times faster when memory is short |
 | Data three times the size of the memory for caches | 4 - 75 times faster on queries that probe indexes at random; still 2 times slower on whole-index scans |
 | Load in ordinary transactions | Faster, and the only one of the two that stays small on disk without compaction |
 | Size on disk | 3.3 - 4 times smaller than a compacted or bulk-loaded TDB2 database |

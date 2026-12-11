@@ -103,6 +103,76 @@ public class TestRocksScanSequences {
         scan(160, 175, Integer.MAX_VALUE);    // in the range the empty one skipped
     }
 
+    private void lookup(long key) {
+        assertEquals(model.contains(key), index.contains(record(key)), "contains " + key);
+    }
+
+    /** The same ranges again and again, as a join does when the term it probes with repeats. */
+    @Test
+    public void repeatedRanges() {
+        for ( long key = 0; key < 400; key += 2 )
+            insert(key);
+        store.commitAndBegin();
+        for ( int i = 0; i < 6; i++ ) {
+            scan(100, 120, Integer.MAX_VALUE);          // small: remembered after the second time
+            scan(200, 400, Integer.MAX_VALUE);          // too large to remember
+            scan(100, 120, 3);                          // closed early
+            scan(301, 302, Integer.MAX_VALUE);          // empty
+            scan(500, 600, Integer.MAX_VALUE);          // past the end
+        }
+        // Changes made by the transaction show through a remembered range.
+        insert(101);
+        delete(110);
+        for ( int i = 0; i < 3; i++ )
+            scan(100, 120, Integer.MAX_VALUE);
+        // Once committed, they are stored entries, and nothing is remembered from before.
+        store.commitAndBegin();
+        for ( int i = 0; i < 3; i++ )
+            scan(100, 120, Integer.MAX_VALUE);
+    }
+
+    /** Lookups in runs of ascending keys, as a join makes for the objects of one subject after another. */
+    @Test
+    public void lookupSequences() {
+        Random random = new Random(5);
+        for ( int i = 0; i < 3000; i++ )
+            insert(random.nextInt(20_000));
+        store.commitAndBegin();
+        long key = 0;
+        for ( int i = 0; i < 200_000; i++ ) {
+            // Mostly small steps forward, present and absent keys alike; sometimes a jump, forward or back.
+            int kind = random.nextInt(100);
+            if ( kind < 80 )
+                key += random.nextInt(8);
+            else if ( kind < 95 )
+                key += random.nextInt(2000);
+            else
+                key = random.nextInt(21_000);
+            if ( key > 21_000 )
+                key = 0;
+            lookup(key);
+            if ( random.nextInt(1000) == 0 )
+                insert(random.nextInt(20_000));
+            if ( random.nextInt(1000) == 0 && ! model.isEmpty() )
+                delete(model.ceiling((long)random.nextInt((int)(model.last() + 1))));
+            if ( random.nextInt(5000) == 0 )
+                store.commitAndBegin();
+            // A scan now and then, sharing the column family with the lookups.
+            if ( random.nextInt(200) == 0 )
+                scan(key, key + random.nextInt(50), Integer.MAX_VALUE);
+        }
+    }
+
+    /** Lookups that ascend but are far apart: following them does not pay, and the answers stay right. */
+    @Test
+    public void sparseAscendingLookups() {
+        for ( long key = 0; key < 200_000; key += 7 )
+            insert(key);
+        store.commitAndBegin();
+        for ( long key = 0; key < 200_000; key += 131 )
+            lookup(key);
+    }
+
     @Test
     public void randomSequences() {
         Random random = new Random(11);

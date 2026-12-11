@@ -104,6 +104,24 @@ class RocksCursor {
             && ( parkedAtEnd || Arrays.compareUnsigned(lower, 0, lower.length, keyBytes, 0, key.limit()) <= 0 );
     }
 
+    /** Given that {@link #parkedFor} holds for {@code key}: whether the entry the cursor is at has that key. */
+    final boolean parkedAt(byte[] key) {
+        return ! parkedAtEnd && Arrays.equals(keyBytes, 0, this.key.limit(), key, 0, key.length);
+    }
+
+    /**
+     * Whether the cursor is known to be at an entry before {@code key} and close to it:
+     * the two keys agree in at least their first half.
+     */
+    final boolean parkedJustBefore(byte[] key) {
+        if ( parkedFloor == null || parkedAtEnd )
+            return false;
+        int length = this.key.limit();
+        int mismatch = Arrays.mismatch(keyBytes, 0, length, key, 0, key.length);
+        return mismatch >= key.length / 2 && mismatch < Math.min(length, key.length)
+            && Byte.compareUnsigned(keyBytes[mismatch], key[mismatch]) < 0;
+    }
+
     /** Whether the cursor is at an entry; if not, it is past the end. */
     final boolean isValid() {
         if ( atEntry() )
