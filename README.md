@@ -41,7 +41,7 @@ AtomGraph; the commits say so. What that means for trusting it:
 
     mvn install
 
-installs `com.atomgraph:quadrocks` in the local Maven repository. It is not published to Maven Central.
+installs `com.atomgraph:quadrocks` in the local Maven repository; the latest tagged version is 0.3.0. It is not published to Maven Central.
 
 ## Usage
 
@@ -195,7 +195,7 @@ Measured against TDB2 on generated data, on a real dataset and with BSBM; detail
 | Bulk load | Slower with enough memory (by 5 - 35% in different runs); 18 times faster when memory is short |
 | Data three times the size of the memory for caches | 4 - 75 times faster on queries that probe indexes at random; still 2 times slower on whole-index scans |
 | Load in ordinary transactions | Faster. QuadRocks stays small on disk, because RocksDB compacts in the background; TDB2 grows until `DatabaseMgr.compact` is run |
-| Size on disk | 3.3 - 4 times smaller than a compacted or bulk-loaded TDB2 database |
+| Size on disk | A quarter to a third of a compacted or bulk-loaded TDB2 database (25 - 34% over four datasets) |
 | Memory for the same work | About 1 GB less at 26 million triples |
 
 ## Limitations
