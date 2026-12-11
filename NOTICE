@@ -1,9 +1,9 @@
-TDB3
+QuadRocks
 Copyright 2019-2023 Andy Seaborne
 Copyright 2026 AtomGraph
 
-TDB3 began as an experiment by Andy Seaborne (https://github.com/afs/TDB3): Apache Jena
-TDB with RocksDB as the storage. This version is a rewrite of it for Apache Jena 6 and keeps
+QuadRocks started from an experiment by Andy Seaborne (https://github.com/afs/TDB3): Apache Jena
+TDB with RocksDB as the storage. This is a rewrite of it for Apache Jena 6, and keeps
 its idea, of replacing the indexes and node files under TDB2 and reusing the rest.
 
 This product includes software from the Apache Software Foundation (https://www.apache.org/):
