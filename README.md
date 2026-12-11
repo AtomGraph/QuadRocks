@@ -36,7 +36,7 @@ AtomGraph; the commits say so. What that means for trusting it:
 
     mvn install
 
-installs `com.atomgraph:tdb3` in the local Maven repository; the latest tagged version is 0.1.0. It is not published to Maven Central.
+installs `com.atomgraph:tdb3` in the local Maven repository; the latest tagged version is 0.2.0. It is not published to Maven Central.
 
 ## Usage
 
@@ -146,12 +146,12 @@ likewise `prefixes`).
 
 ## Performance
 
-Measured against TDB2 on generated data; details, method and everything that was tried are in
+Measured against TDB2 on generated data, on a real dataset and with BSBM; details, method and everything that was tried are in
 [PERFORMANCE.md](PERFORMANCE.md).
 
 | | TDB3 compared with TDB2 |
 |---|---|
-| A real workload: [LTLOD](https://github.com/AtomGraph/LTLOD), 33 million quads, 53 queries | Same answers; 17% less time in total; a quarter of the disk space |
+| A real workload: [LTLOD](https://github.com/AtomGraph/LTLOD), 33 million quads, 53 queries | Same answers; 20% less time in total; a quarter of the disk space |
 | [BSBM](PERFORMANCE.md#bsbm), 25 million triples, through Fuseki | 1.7 times the query mixes per hour with 1 client, 10.7 times with 8; same results |
 | Lookups and selective queries | Level (within 25% either way) |
 | Large joins whose input is in index order | 1.8 - 2.5 times faster |

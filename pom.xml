@@ -24,7 +24,7 @@
 
   <groupId>com.atomgraph</groupId>
   <artifactId>tdb3</artifactId>
-  <version>0.2.0-SNAPSHOT</version>
+  <version>0.2.0</version>
   <packaging>jar</packaging>
   <name>TDB3</name>
   <description>Apache Jena TDB storage on RocksDB</description>
