@@ -29,8 +29,9 @@ AtomGraph; the commits say so. What that means for trusting it:
   compared with TDB2's once ([PERFORMANCE.md](PERFORMANCE.md)).
 - *Measured, mostly once, on one machine:* every performance figure. The comparisons with data
   larger than memory are single runs.
-- *Not tested:* many concurrent readers and writers under load, recovery after a crash, long
-  running servers, Windows.
+- *Tried once, at length:* a writing process killed 2,000 times, and an hour of readers beside
+  writers, with nothing lost or inconsistent (see [Tests](#tests)).
+- *Not tested:* failure of the machine or the disk, servers running for days, Windows.
 
 ## Building
 
@@ -143,6 +144,28 @@ likewise `prefixes`).
   The manifests and data are unpacked from the Jena source release during the build.
   18 of the 685 evaluation tests are excluded, listed in `TestScripts`: TDB2 gives the same
   non-standard results for them (values are stored in canonical form; no empty named graphs).
+
+Two more tests are TDB3's own, in `com.atomgraph.tdb3.stress`. Both apply a sequence of
+transactions whose result is known exactly, so that anything else in the dataset is an error.
+
+- `TestCrashRecovery` kills a process that is writing, at a random moment, and checks what the
+  next process finds: exactly the state after some transaction, none missing whose commit had
+  returned, and the same tuples in every index. A bulk load that is killed must leave a dataset
+  that is refused, or complete.
+- `TestConcurrentReadersWriter` runs six readers beside two writers that commit, abort and
+  promote. Every read transaction must see one committed state for as long as it lasts, and
+  never one older than a commit that had returned before it began.
+
+The build runs them briefly (8 kills, 5 seconds). The longer trial, once, on one machine:
+
+| Trial | Result |
+|---|---|
+| `-Dtdb3.crash.rounds=2000`: 2,000 kills | Every dataset consistent. 208 kills fell while the database was being opened; 156 fell after a commit and before the process could report it. |
+| `-Dtdb3.crash.loadRounds=50`: 50 bulk loads killed | 45 datasets refused, 5 complete, none partial. |
+| `-Dtdb3.soak.seconds=3600`: an hour of readers and writers | 220,890 commits, 94,724 aborts, 86,315 read transactions, no wrong state. Process memory between 1.2 and 1.8 GB with no trend; database 8 - 68 MB on disk throughout; no snapshot left open. |
+
+The process is killed, not the machine: what the operating system had accepted is still written.
+Loss of power and failure of the disk are not covered.
 
 ## Performance
 

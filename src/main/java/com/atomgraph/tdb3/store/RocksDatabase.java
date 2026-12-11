@@ -301,6 +301,19 @@ public final class RocksDatabase implements AutoCloseable {
         return handle;
     }
 
+    /**
+     * A numeric property of the database as RocksDB reports it, such as
+     * {@code rocksdb.num-snapshots}; for monitoring and for tests.
+     *
+     * @param total whether to add up the values of all column families, for a
+     *     property that each has its own value of, such as {@code rocksdb.total-sst-files-size}
+     */
+    public long numberProperty(String name, boolean total) {
+        try {
+            return total ? db.getAggregatedLongProperty(name) : db.getLongProperty(name);
+        } catch (RocksDBException ex) { throw TDB3Exception.wrap(ex); }
+    }
+
     /** Compact the whole database. This blocks until the compaction has finished. */
     public void compact() {
         try {
