@@ -90,8 +90,8 @@ PREFIX tdb3:   <https://w3id.org/atomgraph/tdb3#>
 
 The assembler registers itself when Jena initializes. `ja:context` settings are applied to the
 dataset. Outside Fuseki, `TDB3Factory.assembleDataset(file)` builds the dataset from such a file.
-The Fuseki administration operations that are specific to TDB2 (compaction, backup) do not apply
-to TDB3 datasets.
+Fuseki's compaction operation (`/$/compact`) is for TDB2 databases and does not act on a TDB3
+dataset. A TDB3 dataset does not need it: see [Compaction](#compaction).
 
 ### Memory
 
@@ -129,6 +129,15 @@ foreign function interface, which costs about a third less per entry than the
 RocksDB Java API. If the C API can not be found in the loaded library, or with
 `-Dtdb3.cursor=jni`, the Java API is used instead. Run the JVM with
 `--enable-native-access=ALL-UNNAMED`.
+
+### Compaction
+
+RocksDB compacts by itself, in the background, all the time: data that has been overwritten or
+deleted is dropped as files are merged, so a dataset that is updated does not keep growing and
+no compaction has to be run to get space back. This is unlike TDB2, where the space of
+superseded blocks comes back only when `DatabaseMgr.compact` is run. `TDB3Factory.compact`
+(and `optimize`, which calls it) asks RocksDB for a full compaction at once, which is worth
+doing after a bulk load; it is never required.
 
 Column families: one per tuple index (`SPO`, `PSO`, `POS`, `OSP`, `GSPO`, ..., `GPU`),
 and two per node table (`nodes`: term hash to NodeId; `nodes-data`: NodeId to term;
@@ -181,7 +190,7 @@ Measured against TDB2 on generated data, on a real dataset and with BSBM; detail
 | Queries that read a whole index | About 2 times slower |
 | Bulk load | Slower with enough memory (by 5 - 35% in different runs); 18 times faster when memory is short |
 | Data three times the size of the memory for caches | 4 - 75 times faster on queries that probe indexes at random; still 2 times slower on whole-index scans |
-| Load in ordinary transactions | Faster, and the only one of the two that stays small on disk without compaction |
+| Load in ordinary transactions | Faster. TDB3 stays small on disk, because RocksDB compacts in the background; TDB2 grows until `DatabaseMgr.compact` is run |
 | Size on disk | 3.3 - 4 times smaller than a compacted or bulk-loaded TDB2 database |
 | Memory for the same work | About 1 GB less at 26 million triples |
 
