@@ -136,7 +136,7 @@ RocksDB Java API. If the C API can not be found in the loaded library, or with
 
 Column families: one per tuple index (`SPO`, `PSO`, `POS`, `OSP`, `GSPO`, ..., `GPU`),
 and two per node table (`nodes`: term hash to NodeId; `nodes-data`: NodeId to term;
-likewise `prefixes`).
+likewise `prefixes`). [STORAGE.md](STORAGE.md) describes the keys and values.
 
 ### Compaction
 
