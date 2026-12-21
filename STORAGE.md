@@ -10,7 +10,7 @@ A dataset is one RocksDB database. All keys are fixed-width binary.
 | Column family | Key | Value |
 |---|---|---|
 | `SPO`, `PSO`, `POS`, `OSP` | 3 NodeIds (24 bytes), in the order of the name | empty |
-| `GSPO`, `GPSO`, `GPOS`, `GOSP`, `SPOG`, `PSOG`, `POSG`, `OSPG` | 4 NodeIds (32 bytes), in the order of the name | empty |
+| `GSPO`, `PSGO`, `GPSO`, `GPOS`, `GOSP`, `SPOG`, `PSOG`, `POSG`, `OSPG` | 4 NodeIds (32 bytes), in the order of the name | empty |
 | `nodes` | 16-byte hash of the term | 8-byte NodeId |
 | `nodes-data` | 8-byte sequence number | the term, in TDB2's Thrift encoding |
 | `GPU` | 3 NodeIds: graph, prefix, URI | empty |
@@ -24,7 +24,7 @@ keeps the indexes it was created with.
 ## Triples and quads
 
 A tuple index holds keys only. A triple in the default graph is one entry in each of the
-four triple indexes, and a quad in a named graph is one entry in each of the eight quad
+four triple indexes, and a quad in a named graph is one entry in each of the nine quad
 indexes.
 
 For a triple whose subject, predicate and object have the NodeIds 5, 9 and 12:
@@ -39,6 +39,11 @@ For a triple whose subject, predicate and object have the NodeIds 5, 9 and 12:
 A NodeId is 8 bytes, most significant byte first, so the byte order of the keys is the
 order of the tuples. A pattern is answered by a range scan: `?s <p> ?o` reads the keys of
 `PSO` that begin with 9.
+
+Inside `GRAPH ?g`, a pattern with the predicate fixed is read through `PSGO`, which keeps the
+quads of a subject together by graph. `PSGO` is not used for the union of the named graphs: TDB
+drops repeated triples from the union only when they follow each other, so the index has to end
+in the graph. `PSOG` serves those patterns.
 
 ## NodeIds and terms
 

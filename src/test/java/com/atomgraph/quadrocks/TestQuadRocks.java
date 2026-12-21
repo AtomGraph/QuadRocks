@@ -128,6 +128,42 @@ public class TestQuadRocks {
         assertEquals(2, count(dsg, "SELECT * { GRAPH <urn:x-arq:UnionGraph> { ?s ?p ?o } }"));
     }
 
+    /**
+     * The same triples in several graphs, read as a union with every combination of bound terms:
+     * TDB relies on the index to bring equal triples together, which PSGO does not.
+     */
+    @Test
+    public void unionGraphIsDistinct() {
+        Txn.executeWrite(dsg, () -> {
+            for ( String g : new String[] { ":g1", ":g2", ":g3" } )
+                for ( String x : new String[] { ":a", ":b" } )
+                    for ( String y : new String[] { ":p", ":q" } )
+                        for ( String z : new String[] { "1", "2" } )
+                            dsg.add(node(g), node(x), node(y), node(z));
+        });
+        String[] terms = { "?s", "?p", "?o" };
+        String[] bound = { ":a", ":p", "1" };
+        for ( int mask = 0; mask < 8; mask++ ) {
+            StringBuilder pattern = new StringBuilder();
+            Node[] find = new Node[3];
+            for ( int i = 0; i < 3; i++ ) {
+                boolean isBound = (mask & (1 << i)) != 0;
+                pattern.append(isBound ? bound[i] : terms[i]).append(' ');
+                find[i] = isBound ? node(bound[i]) : Node.ANY;
+            }
+            long triples = 8 >> Integer.bitCount(mask);
+            String prefix = "PREFIX : <http://example/> SELECT * { GRAPH ";
+            assertEquals(triples, count(dsg, prefix + "<urn:x-arq:UnionGraph> { " + pattern + "} }"), pattern.toString());
+            assertEquals(3 * triples, count(dsg, prefix + "?g { " + pattern + "} }"), pattern.toString());
+            assertEquals(triples, Txn.calculateRead(dsg, () -> Iter.count(dsg.getUnionGraph().find(find[0], find[1], find[2]))),
+                         pattern.toString());
+        }
+        // Joins, in which the later patterns have their terms bound by the earlier ones.
+        String join = "{ ?s :p ?x ; :q ?y } }";
+        assertEquals(8, count(dsg, "PREFIX : <http://example/> SELECT * { GRAPH <urn:x-arq:UnionGraph> " + join));
+        assertEquals(24, count(dsg, "PREFIX : <http://example/> SELECT * { GRAPH ?g " + join));
+    }
+
     @Test
     public void update() {
         Txn.executeWrite(dsg, () -> {

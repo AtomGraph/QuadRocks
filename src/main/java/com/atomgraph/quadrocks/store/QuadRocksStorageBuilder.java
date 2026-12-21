@@ -77,12 +77,17 @@ public final class QuadRocksStorageBuilder {
      * and a probe that follows another in key order costs a step, not a seek (see
      * {@link RocksCursor#parkedFor}): the join is in effect a merge of two sorted ranges.
      * <p>
+     * PSGO does the same for a join inside {@code GRAPH ?g}: scan and probes are both in
+     * order of subject and then graph. It comes before the other predicate-subject indexes
+     * because the first of equals is used. PSOG serves the union of the named graphs, for
+     * which PSGO can not be used (see {@link RankedTupleIndex}).
+     * <p>
      * The primary index stays first, and the preference for PSO is expressed by
      * {@link RankedTupleIndex}, which explains why.
      */
     public static final StoreParams DEFAULT_PARAMS = StoreParams.builder("QuadRocks")
         .tripleIndexes(new String[] { "SPO", "PSO", "POS", "OSP" })
-        .quadIndexes(new String[] { "GSPO", "GPSO", "GPOS", "GOSP", "SPOG", "PSOG", "POSG", "OSPG" })
+        .quadIndexes(new String[] { "GSPO", "PSGO", "GPSO", "GPOS", "GOSP", "SPOG", "PSOG", "POSG", "OSPG" })
         .build();
 
     /** Whether an index is in predicate-subject order, by its name. */

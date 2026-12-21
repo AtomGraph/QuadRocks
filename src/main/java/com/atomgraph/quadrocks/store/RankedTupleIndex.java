@@ -35,18 +35,33 @@ import org.apache.jena.tdb2.store.tupletable.TupleTable;
  * A pattern that fixes every term is left to the first index of the table, the
  * primary one: {@code TupleIndexRecord} returns the match for such a pattern in
  * the order of the index, which is only right for the primary index.
+ * <p>
+ * A quad index that does not end in the graph is never used for the union of the
+ * named graphs. TDB makes the triples of the union distinct by dropping a triple
+ * that is equal to the one before it, so the same triple in several graphs has to
+ * come from the index together. Such a pattern has {@link NodeId#NodeIdAny} for its
+ * graph; in {@code GRAPH ?g} an unbound graph is null.
  */
 final class RankedTupleIndex extends TupleIndexWrapper {
 
+    /** Position of the graph in a quad; patterns are in this order whatever the order of the index. */
+    private static final int GRAPH = 0;
+
     private final boolean preferred;
+    /** Whether the graph is neither first nor last in this index, as in PSGO. */
+    private final boolean graphInside;
 
     RankedTupleIndex(TupleIndex index, boolean preferred) {
         super(index);
         this.preferred = preferred;
+        int graph = index.getName().indexOf('G');
+        this.graphInside = index.getTupleLength() == 4 && graph > 0 && graph < 3;
     }
 
     @Override
     public int weight(Tuple<NodeId> pattern) {
+        if ( graphInside && NodeId.NodeIdAny.equals(pattern.get(GRAPH)) )
+            return 0;
         int weight = index.weight(pattern);
         boolean partial = weight > 0 && weight < index.getTupleLength();
         return ( preferred && partial ) ? 2 * weight + 1 : 2 * weight;
