@@ -66,8 +66,11 @@ QuadRocksLoader.load(dsg, "data.nq.gz");
 QuadRocksFactory.optimize(dsg);
 ```
 
-`QuadRocksLoader` adds data in large batches that RocksDB takes in as sorted files, in bounded
-memory. It is not a transaction: if a load does not finish, the dataset is refused the next
+`QuadRocksLoader` adds data in large batches that RocksDB takes in as sorted files. A batch is held
+on the Java heap, and ends after 500,000 triples and quads or 256 MB of index entries and new terms,
+whichever comes first, so that long literals do not make it larger; `QuadRocksLoader.stream(dsg,
+maxQuads, maxBytes)` and `load(dsg, maxQuads, maxBytes, files...)` take other limits, for a small
+heap. It is not a transaction: if a load does not finish, the dataset is refused the next
 time it is connected and has to be rebuilt. `QuadRocksFactory.optimize` compacts the data and
 writes the statistics that the query optimizer uses from the next connect.
 
