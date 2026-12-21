@@ -97,14 +97,50 @@ dataset. Outside Fuseki, `QuadRocksFactory.assembleDataset(file)` builds the dat
 Fuseki's compaction operation (`/$/compact`) is for TDB2 databases and does not act on a QuadRocks
 dataset. A QuadRocks dataset does not need it: see [Compaction](#compaction).
 
+A location's directory is created when the dataset is first opened, with any folders above it that
+are missing, as TDB2 does.
+
+#### Datasets added and deleted with the admin operation
+
+Fuseki's admin operation (`/$/datasets`) adds a dataset from a template by type (`dbType=tdb2`
+uses `templates/config-tdb2` in the server's area, `FUSEKI_BASE`), and a template there can describe
+a QuadRocks dataset instead:
+
+```turtle
+<#dataset> a quadrocks:Dataset ;
+    quadrocks:location "{FUSEKI_BASE}/databases/{NAME}" .
+```
+
+`DELETE /$/datasets/NAME` removes the dataset from the server and closes it, which releases its
+database. Fuseki then deletes a TDB2 database's files, but only when it added the dataset itself
+(the dataset has a configuration file in the server's `configuration` area) and the files are at
+`databases/NAME` in the server's area and are not a symbolic link. QuadRocks does the same for a
+QuadRocks database, through a Fuseki module in the QuadRocks jar that Fuseki finds on its classpath,
+with one more condition: the dataset's own location must be that directory. A database of a dataset
+from the server's configuration file, or one stored anywhere else, is never deleted. A dataset added
+again with the same name is then a new, empty one.
+
 ### Memory
 
-RocksDB keeps uncompressed blocks in a block cache outside the Java heap, shared by all QuadRocks
-datasets of a JVM. By default it is a third of the memory of the machine or container that the
-heap can not take, and at least 512 MB; set it in bytes with `-Dquadrocks.blockCacheSize`. It should
-not be much smaller than the data that queries touch. The index and Bloom filters of the stored
-files are held in memory as well, about 1.3 bytes for each stored key (a triple is four keys, a
-quad nine).
+RocksDB's memory is outside the Java heap and shared by all QuadRocks datasets of a JVM, so that it
+does not grow with the number of datasets open:
+
+- **The block cache** keeps uncompressed blocks. By default it is a third of the memory of the
+  machine or container that the heap can not take, and at least 512 MB; set it in bytes with
+  `-Dquadrocks.blockCacheSize`. It should not be much smaller than the data that queries touch.
+- **The write buffers** (memtables) hold recent writes until they are written to files. Every
+  column family has its own, up to two of 64 MB, and a database has about fifteen; a database written
+  to a little and then left idle keeps what it holds. All the write buffers of the JVM are kept
+  within one limit together, by default a quarter of the block cache and at most 256 MB; set it in bytes with
+  `-Dquadrocks.writeBufferSize`. Their memory is charged to the block cache, so the two together
+  stay within the size of the cache. When the total is over the limit, a write flushes the database
+  it writes to, and every second the databases that hold the most are flushed, down to half the
+  limit. A smaller limit means more, smaller files to compact.
+
+Both are set when the first database is opened. The index and Bloom filters of the stored files are
+held in memory as well, outside the cache, about 1.3 bytes for each stored key (a triple is four
+keys, a quad nine).
+
 
 ## Docker
 
@@ -148,7 +184,7 @@ volumes:
   data:
 ```
 
-RocksDB's block cache is outside the Java heap (see [Memory](#memory)): give the container more
+RocksDB's block cache and write buffers are outside the Java heap (see [Memory](#memory)): give the container more
 memory than `-Xmx`. Any other Fuseki arguments work as in `atomgraph/fuseki` (`--mem /ds`, `--tdb2
 --loc ...`, `--help`).
 

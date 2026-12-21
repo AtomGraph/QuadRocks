@@ -45,7 +45,9 @@ import org.apache.jena.tdb2.store.TripleTable;
 import org.apache.jena.tdb2.store.nodetable.NodeTable;
 import org.apache.jena.tdb2.store.nodetable.NodeTableCache;
 import org.apache.jena.tdb2.store.nodetable.NodeTableInline;
+import org.apache.jena.tdb2.store.nodetupletable.NodeTupleTable;
 import org.apache.jena.tdb2.store.nodetupletable.NodeTupleTableConcrete;
+import org.apache.jena.tdb2.store.nodetupletable.NodeTupleTableWrapper;
 import org.apache.jena.tdb2.store.tupletable.TupleIndex;
 import org.apache.jena.tdb2.store.tupletable.TupleIndexRecord;
 import org.apache.jena.tdb2.sys.DatabaseOps;
@@ -120,7 +122,7 @@ public final class QuadRocksStorageBuilder {
 
         QuadRocksStorageBuilder builder = new QuadRocksStorageBuilder(transactions, txnSystem, params);
         StorageTDB storage = builder.buildStorage();
-        StoragePrefixesTDB prefixes = builder.buildPrefixes();
+        StoragePrefixesTDB prefixes = builder.buildPrefixes(coordinator::shutdown);
 
         coordinator.add(transactions);
         builder.listeners.forEach(coordinator::addListener);
@@ -174,14 +176,28 @@ public final class QuadRocksStorageBuilder {
         return new StorageTDB(txnSystem, tripleTable, quadTable);
     }
 
-    private StoragePrefixesTDB buildPrefixes() {
+    /**
+     * @param onClose run when the dataset is closed. {@link DatasetGraphTDB#close()} closes the prefix
+     *     table last, and only {@link DatasetGraphTDB#shutdown()} would otherwise release the database.
+     */
+    private StoragePrefixesTDB buildPrefixes(Runnable onClose) {
         NodeTable nodeTable = buildNodeTable(params.getPrefixTableBaseName(),
                                              params.getPrefixNode2NodeIdCacheSize(),
                                              params.getPrefixNodeId2NodeCacheSize(),
                                              params.getPrefixNodeMissCacheSize());
         String primary = params.getPrimaryIndexPrefix();
         TupleIndex[] indexes = buildTupleIndexes(primary, params.getPrefixIndexes());
-        return new StoragePrefixesTDB(txnSystem, new NodeTupleTableConcrete(primary.length(), indexes, nodeTable));
+        NodeTupleTable table = new NodeTupleTableWrapper(new NodeTupleTableConcrete(primary.length(), indexes, nodeTable)) {
+            @Override
+            public void close() {
+                try {
+                    super.close();
+                } finally {
+                    onClose.run();
+                }
+            }
+        };
+        return new StoragePrefixesTDB(txnSystem, table);
     }
 
     private TupleIndex[] buildTupleIndexes(String primary, String[] names) {

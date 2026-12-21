@@ -20,6 +20,7 @@ package com.atomgraph.quadrocks.store;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.io.File;
+import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,6 +33,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 
@@ -69,10 +71,41 @@ public final class RocksDatabase implements AutoCloseable {
      */
     private static Cache blockCache = null;
 
+    private static long blockCacheBytes;
+
     private static synchronized Cache blockCache() {
-        if ( blockCache == null )
-            blockCache = new LRUCache(Long.getLong(BLOCK_CACHE_PROPERTY, defaultBlockCacheBytes()));
+        if ( blockCache == null ) {
+            blockCacheBytes = Long.getLong(BLOCK_CACHE_PROPERTY, defaultBlockCacheBytes());
+            blockCache = new LRUCache(blockCacheBytes);
+        }
         return blockCache;
+    }
+
+    /**
+     * System property for the size in bytes of all the write buffers (memtables) of all the databases
+     * of the JVM together; read when the first database is opened. The default is a quarter of the
+     * block cache, and at most 256 MB. See {@link WriteBuffers}.
+     */
+    public static final String WRITE_BUFFER_PROPERTY = "quadrocks.writeBufferSize";
+
+    /** Largest default limit of the write buffers: four times the write buffer of one column family. */
+    private static final long MAX_DEFAULT_WRITE_BUFFER_BYTES = 256L * 1024 * 1024;
+
+    private static synchronized WriteBufferManager writeBufferManager() {
+        Cache cache = blockCache();
+        return WriteBuffers.manager(cache, Math.min(blockCacheBytes / 4, MAX_DEFAULT_WRITE_BUFFER_BYTES));
+    }
+
+    /** The size in bytes of the block cache that all databases of the JVM share. */
+    public static synchronized long blockCacheSize() {
+        blockCache();
+        return blockCacheBytes;
+    }
+
+    /** The size in bytes that the write buffers of all databases of the JVM are kept within. */
+    public static long writeBufferSize() {
+        writeBufferManager();
+        return WriteBuffers.limit();
     }
 
     private static long defaultBlockCacheBytes() {
@@ -83,6 +116,7 @@ public final class RocksDatabase implements AutoCloseable {
     }
 
     private static final long BLOCK_BYTES = 16 * 1024;
+    private static final long ARENA_BLOCK_BYTES = 64 * 1024;
     private static final double BLOOM_BITS_PER_KEY = 10;
 
     /** Present, in the default column family, while a bulk load is in progress. */
@@ -101,6 +135,7 @@ public final class RocksDatabase implements AutoCloseable {
     /** Native resources, closed in reverse order of creation. */
     private final Deque<AutoCloseable> resources;
     private boolean closed = false;
+    private final List<Runnable> closeActions = new CopyOnWriteArrayList<>();
 
     private RocksDatabase(Location location, String path, RocksDB db, Options tableOptions,
                           Map<String, ColumnFamilyHandle> columnFamilies, Deque<AutoCloseable> resources) {
@@ -128,6 +163,7 @@ public final class RocksDatabase implements AutoCloseable {
                 .setCreateMissingColumnFamilies(true)
                 .setMaxBackgroundJobs(Math.max(2, Runtime.getRuntime().availableProcessors() / 2))
                 .setBytesPerSync(1024 * 1024)
+                .setWriteBufferManager(writeBufferManager())
                 // No periodic statistics: nothing reads them, and the thread that gathers them walks
                 // the block cache, which is shared with databases that may be closing meanwhile.
                 .setStatsDumpPeriodSec(0)
@@ -141,6 +177,13 @@ public final class RocksDatabase implements AutoCloseable {
                 path = "/quadrocks";
             } else {
                 path = location.getDirectoryPath();
+                // As TDB2: the directory is created with any folders above it that are missing.
+                // RocksDB itself creates only the last one.
+                try {
+                    Files.createDirectories(Path.of(path));
+                } catch (IOException ex) {
+                    throw new QuadRocksException("Can not create the directory " + path, ex);
+                }
                 Set<String> existing = existingColumnFamilies(location);
                 if ( ! existing.isEmpty() ) {
                     List<String> missing = names.stream().filter(n -> ! existing.contains(n)).toList();
@@ -168,6 +211,7 @@ public final class RocksDatabase implements AutoCloseable {
             RocksDatabase database = new RocksDatabase(location, path, db, tableOptions, columnFamilies, resources);
             keep(resources, database.envOptions);
             database.checkUsable();
+            WriteBuffers.opened(database);
             return database;
         } catch (RocksDBException ex) {
             closeAll(resources);
@@ -191,7 +235,11 @@ public final class RocksDatabase implements AutoCloseable {
         return new ColumnFamilyOptions()
             .setTableFormatConfig(table)
             .setCompressionType(CompressionType.LZ4_COMPRESSION)
-            .setLevelCompactionDynamicLevelBytes(true);
+            .setLevelCompactionDynamicLevelBytes(true)
+            // A write buffer takes memory in blocks of this size, 1 MB by default: a database with about ten
+            // column families written to holds 10 MB however little was written, and many databases soon
+            // fill the shared limit with blocks that are nearly empty.
+            .setArenaBlockSize(ARENA_BLOCK_BYTES);
     }
 
     /** The column families of the database at {@code location}; empty if there is no database. */
@@ -322,19 +370,45 @@ public final class RocksDatabase implements AutoCloseable {
         } catch (RocksDBException ex) { throw QuadRocksException.wrap(ex); }
     }
 
+    /** Run {@code action} once the database has been closed. */
+    public void onClose(Runnable action) {
+        closeActions.add(action);
+    }
+
+    /** The memory taken by the write buffers of the database, in bytes; 0 once it is closed. */
+    synchronized long writeBufferBytes() {
+        if ( closed )
+            return 0;
+        return numberProperty("rocksdb.cur-size-all-mem-tables", true);
+    }
+
+    /** Start writing the write buffers of every column family to files, without waiting for it to finish. */
+    synchronized void flushWriteBuffers() {
+        if ( closed )
+            return;
+        try ( FlushOptions options = new FlushOptions().setWaitForFlush(false) ) {
+            db.flush(options, new ArrayList<>(columnFamilies.values()));
+        } catch (RocksDBException ex) { throw QuadRocksException.wrap(ex); }
+    }
+
     /** Close the database. No transaction may be in progress. */
     @Override
     public synchronized void close() {
         if ( closed )
             return;
         closed = true;
+        WriteBuffers.closed(this);
         try {
             columnFamilies.values().forEach(ColumnFamilyHandle::close);
             db.closeE();
         } catch (RocksDBException ex) {
             throw QuadRocksException.wrap(ex);
         } finally {
-            closeAll(resources);
+            try {
+                closeAll(resources);
+            } finally {
+                closeActions.forEach(Runnable::run);
+            }
         }
     }
 }

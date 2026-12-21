@@ -62,3 +62,9 @@ filter for point lookups. All column families share one write-ahead log, which i
 makes a commit atomic across the indexes. A bulk load writes sorted files directly and adds
 them to the column families; the `quadrocks.bulk-load` key is present until it finishes,
 and a database that has it does not open.
+
+Recent writes are held in each column family's write buffer (memtable) until it is written to
+a file. A write buffer takes memory in blocks of 64 KB (RocksDB's default is 1 MB, which a
+database with many small column families fills with nearly empty blocks). The write buffers of all
+the databases of a JVM are kept within one limit, and charged to the block cache that they all
+share: see [Memory](README.md#memory).

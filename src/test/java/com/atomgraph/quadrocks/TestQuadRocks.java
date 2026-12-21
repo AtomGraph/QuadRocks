@@ -19,13 +19,16 @@ package com.atomgraph.quadrocks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 
+import org.apache.jena.atlas.io.IO;
 import org.apache.jena.atlas.iterator.Iter;
 import org.apache.jena.dboe.base.file.Location;
 import org.apache.jena.graph.Node;
@@ -275,6 +278,55 @@ public class TestQuadRocks {
             assertEquals(1, count(dsg2, "SELECT * { GRAPH ?g { ?s ?p 'abc' } }"));
         } finally {
             QuadRocksFactory.release(dsg2);
+        }
+    }
+
+    /** As TDB2: the folders above a new database's directory are created if they are missing. */
+    @Test
+    public void parentFoldersAreCreated(@TempDir Path dir) {
+        Path path = dir.resolve("a/b/c/DB");
+        DatasetGraph dsg1 = QuadRocksFactory.connectDatasetGraph(path.toString());
+        try {
+            Txn.executeWrite(dsg1, () -> dsg1.add(g1, s, p, node("'abc'")));
+        } finally {
+            QuadRocksFactory.release(dsg1);
+        }
+        assertTrue(Files.exists(path.resolve("CURRENT")));
+        DatasetGraph dsg2 = QuadRocksFactory.connectDatasetGraph(path.toString());
+        try {
+            Txn.executeRead(dsg2, () -> assertTrue(dsg2.contains(g1, s, p, node("'abc'"))));
+        } finally {
+            QuadRocksFactory.release(dsg2);
+        }
+    }
+
+    /**
+     * Closing a dataset, as Fuseki does when it removes a service, releases its database: the
+     * files are no longer held open, and connecting again opens the location afresh.
+     */
+    @Test
+    public void closeReleasesDatabase(@TempDir Path dir) {
+        Location location = Location.create(dir.resolve("DB").toString());
+        DatasetGraph dsg1 = QuadRocksFactory.connectDatasetGraph(location);
+        Txn.executeWrite(dsg1, () -> dsg1.add(g1, s, p, node("'abc'")));
+        dsg1.close();
+        dsg1.close();
+
+        DatasetGraph dsg2 = QuadRocksFactory.connectDatasetGraph(location);
+        try {
+            assertNotSame(dsg1, dsg2);
+            Txn.executeRead(dsg2, () -> assertTrue(dsg2.contains(g1, s, p, node("'abc'"))));
+        } finally {
+            QuadRocksFactory.release(dsg2);
+        }
+
+        // Released, the files can be deleted and the location is then a new, empty dataset.
+        IO.deleteAll(dir.resolve("DB"));
+        DatasetGraph dsg3 = QuadRocksFactory.connectDatasetGraph(location);
+        try {
+            Txn.executeRead(dsg3, () -> assertTrue(dsg3.isEmpty()));
+        } finally {
+            QuadRocksFactory.release(dsg3);
         }
     }
 }

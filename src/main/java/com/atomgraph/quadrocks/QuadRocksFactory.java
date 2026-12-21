@@ -39,7 +39,8 @@ import com.atomgraph.quadrocks.store.QuadRocksStorageBuilder;
  * Entry point for QuadRocks datasets: TDB datasets stored in RocksDB.
  * <p>
  * A database directory is open at most once in a JVM: connecting to the same
- * location again returns the same dataset. It stays open until {@link #release}.
+ * location again returns the same dataset. It stays open until {@link #release}, or until the
+ * dataset is closed.
  */
 public final class QuadRocksFactory {
     private QuadRocksFactory() {}
@@ -66,7 +67,13 @@ public final class QuadRocksFactory {
         // An unnamed memory location is a new dataset each time; "--mem--/NAME" is shared by name.
         if ( location.isMemUnique() )
             return QuadRocksStorageBuilder.build(location, params, null);
-        return connections.computeIfAbsent(location, loc -> QuadRocksStorageBuilder.build(loc, params, null));
+        return connections.computeIfAbsent(location, loc -> {
+            DatasetGraphTDB dsg = QuadRocksStorageBuilder.build(loc, params, null);
+            // Closed by whoever holds it (Fuseki closes the dataset of a service it removes): the
+            // next connection opens the location again.
+            RocksDatabase.of(dsg).onClose(() -> connections.remove(loc, dsg));
+            return dsg;
+        });
     }
 
     public static Dataset connectDataset(String directory) {

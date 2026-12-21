@@ -155,11 +155,12 @@
       <scope>test</scope>
     </dependency>
 
-    <!-- To test QuadRocks as a dataset of a Fuseki server. -->
+    <!-- For the Fuseki module (com.atomgraph.quadrocks.fuseki), used only when QuadRocks is on the
+         classpath of a Fuseki server, which provides Fuseki; and to test QuadRocks in a Fuseki server. -->
     <dependency>
       <groupId>org.apache.jena</groupId>
       <artifactId>jena-fuseki-main</artifactId>
-      <scope>test</scope>
+      <scope>provided</scope>
     </dependency>
 
     <dependency>
@@ -239,6 +240,22 @@
                 <include>**/store/Test*.java</include>
                 <include>**/TestQuadRocks.java</include>
                 <include>**/TestDatasetGraphQuadRocks.java</include>
+              </includes>
+            </configuration>
+          </execution>
+          <!-- The block cache and the write buffer limit are set once per JVM: small ones, in a JVM of their own. -->
+          <execution>
+            <id>test-shared-memory</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <systemPropertyVariables>
+                <quadrocks.blockCacheSize>67108864</quadrocks.blockCacheSize>
+                <quadrocks.writeBufferSize>8388608</quadrocks.writeBufferSize>
+              </systemPropertyVariables>
+              <includes>
+                <include>**/store/TestSharedMemory.java</include>
               </includes>
             </configuration>
           </execution>
