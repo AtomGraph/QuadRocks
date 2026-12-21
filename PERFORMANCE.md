@@ -196,6 +196,36 @@ On this workload QuadRocks is faster than TDB2 on seven of the ten queries (by u
 two and slower on one (by 10%), in a quarter of the disk space. TDB2's bulk loader is 18%
 faster here.
 
+### A quad index with the graph before the object
+
+The figures above are from before the `PSGO` index was added. Nearly all of these queries join
+patterns inside `GRAPH ?g { ... }` with the graph not known in advance. The scan of the first
+pattern came through `PSOG`, and the probes for the next, with the graph now bound, went to `GPSO`:
+a different graph, and a seek, for each. `PSGO` serves both, in order of subject and then graph,
+so the probes follow the scan, as they do in `PSO` for the default graph.
+
+One database with nine quad indexes, opened with and without `PSGO`; two runs of each, alternating,
+on the same machine in one session. All 53 queries gave the same results in every run:
+
+| | Without `PSGO` | With `PSGO` |
+|---|---|---|
+| All 53 queries, sum of medians | 58.1 s, 57.2 s | 51.0 s, 47.7 s |
+| Without wikidata-coverage, which does not change | 30.9 s, 30.7 s | 22.9 s, 21.6 s |
+| suppliers-under-threshold | 1,873 ms, 1,853 ms | 1,307 ms, 1,257 ms |
+| procurement-dissolved-suppliers | 597 ms, 569 ms | 431 ms, 423 ms |
+
+Most of the time saved is in queries that have no results on this data, because later patterns
+find nothing; the joins before that point are executed all the same. Among the ten queries with
+results the gain is up to 32%, and three do not change.
+
+The price, from one load each: 3,513 MB on disk instead of 3,137 MB (12% more), the same loading
+time (131 s and 130 s) and a longer compaction (41 s and 32 s). Ordinary transactions, and memory
+smaller than the data, were not measured with it. A database created without `PSGO` keeps working
+without it, and has to be loaded again to get it.
+
+Dropping `PSOG` in exchange was as fast here (49.1 s and 48.9 s), but it was kept: it gives joins over the
+union of the named graphs their order, which `PSGO` can not, and no query here uses the union.
+
 ## BSBM
 
 The [Berlin SPARQL Benchmark](http://wbsg.informatik.uni-mannheim.de/bizer/berlinsparqlbenchmark/),

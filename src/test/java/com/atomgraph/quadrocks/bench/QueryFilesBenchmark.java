@@ -40,11 +40,14 @@ import org.apache.jena.sparql.engine.binding.Binding;
 import org.apache.jena.sparql.exec.QueryExec;
 import org.apache.jena.sparql.exec.RowSet;
 import org.apache.jena.system.Txn;
+import org.apache.jena.dboe.base.file.Location;
 import org.apache.jena.tdb2.DatabaseMgr;
+import org.apache.jena.tdb2.params.StoreParams;
 import org.apache.jena.tdb2.loader.DataLoader;
 import org.apache.jena.tdb2.loader.LoaderFactory;
 import com.atomgraph.quadrocks.QuadRocksFactory;
 import com.atomgraph.quadrocks.QuadRocksLoader;
+import com.atomgraph.quadrocks.store.QuadRocksStorageBuilder;
 
 /**
  * Runs the queries of a directory against a dataset loaded from RDF files, on
@@ -76,7 +79,7 @@ public class QueryFilesBenchmark {
 
         boolean quadrocks = store.equals("QuadRocks");
         DatasetGraph dsg = quadrocks
-            ? QuadRocksFactory.connectDatasetGraph(directory.toString())
+            ? QuadRocksFactory.connectDatasetGraph(Location.create(directory.toString()), quadIndexes())
             : DatabaseMgr.connectDatasetGraph(directory.toString());
 
         if ( Txn.calculateRead(dsg, () -> ! dsg.find().hasNext()) ) {
@@ -117,6 +120,18 @@ public class QueryFilesBenchmark {
             }
         }
         System.exit(0);
+    }
+
+    /**
+     * The index layout to open QuadRocks with: the default one, or with the quad indexes of
+     * {@code bench.quadIndexes} (comma separated, the primary index first). Only the indexes that
+     * are named are updated, so a database opened with fewer than it has must only be read.
+     */
+    private static StoreParams quadIndexes() {
+        String names = System.getProperty("bench.quadIndexes");
+        if ( names == null )
+            return null;
+        return StoreParams.builder("QuadRocks", QuadRocksStorageBuilder.DEFAULT_PARAMS).quadIndexes(names.split(",")).build();
     }
 
     // ---- Loading

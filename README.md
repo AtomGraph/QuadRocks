@@ -104,7 +104,7 @@ datasets of a JVM. By default it is a third of the memory of the machine or cont
 heap can not take, and at least 512 MB; set it in bytes with `-Dquadrocks.blockCacheSize`. It should
 not be much smaller than the data that queries touch. The index and Bloom filters of the stored
 files are held in memory as well, about 1.3 bytes for each stored key (a triple is four keys, a
-quad eight).
+quad nine).
 
 ## Design
 
@@ -118,7 +118,7 @@ quad eight).
 | `store.RocksTransactions` | Gives each DBOE transaction its `RocksTxn`. |
 | `store.RocksTxn` | The storage view of one transaction. |
 | `store.RocksScan`, `store.RocksCursor` | An ordered scan, and the native iterator under it. |
-| `store.RankedTupleIndex` | Makes TDB choose the PSO index for partly bound patterns. |
+| `store.RankedTupleIndex` | Makes TDB choose the PSO index (in `GRAPH ?g`, PSGO) for partly bound patterns. |
 | `store.RocksRangeIndex` | A DBOE `RangeIndex` in a column family; used for every tuple index. |
 | `store.RocksNodeTable` | NodeId to RDF term, in a column family. |
 
