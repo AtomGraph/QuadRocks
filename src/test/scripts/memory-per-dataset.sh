@@ -8,7 +8,8 @@
 ##
 ## Usage: src/test/scripts/memory-per-dataset.sh IMAGE [DATASETS [STEP]]
 ##   e.g. src/test/scripts/memory-per-dataset.sh quadrocks-fuseki 200 50
-## Environment: PORT=13932, JAVA_OPTIONS=-Xmx1g
+## Environment: PORT=13932, JAVA_OPTIONS=-Xmx1g. To see the memory outside the heap, fix the heap:
+##   JAVA_OPTIONS="-Xms3g -Xmx3g -XX:+AlwaysPreTouch" (PERFORMANCE.md, Many datasets in one server)
 
 set -euo pipefail
 IMAGE="$1" ; DATASETS="${2:-200}" ; STEP="${3:-50}"

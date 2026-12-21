@@ -462,6 +462,39 @@ comparisons, when the values do not arrive in order.
 - TDB orders the patterns of a query within blocks that filters divide it into. BSBM query 5 takes
   1.2 s as written and 54 ms with one pattern moved to the end.
 
+## Many datasets in one server
+
+A server that keeps a dataset per tenant adds datasets with Fuseki's admin operation, writes a little
+to each, and leaves most of them idle. Each QuadRocks database has about fifteen column families, and
+each column family has write buffers of its own, so memory outside the Java heap grew with the number
+of datasets: a write buffer is written to a file only when it is full, which a small, idle dataset
+never makes it. Now the write buffers of all databases share one limit (see [Memory](README.md#memory)).
+
+[src/test/scripts/memory-per-dataset.sh](src/test/scripts/memory-per-dataset.sh) adds datasets to the
+Fuseki image, writes 5 updates of 1,000 triples to each, and reads the resident memory of the Java
+process 10 seconds after the last write. The heap is fixed and touched at start
+(`-Xms3g -Xmx3g -XX:+AlwaysPreTouch`), so that what grows is memory outside it. One run of each on one
+machine (an Apple silicon laptop, Docker Desktop with 16 GB, where the default block cache is about 4.2 GB):
+
+| Datasets | 0.4.0 | This version, default limit (256 MB) | This version, `-Dquadrocks.writeBufferSize=67108864` (64 MB) |
+|---|---|---|---|
+| 0 | 3,268 MB | 3,266 MB | 3,268 MB |
+| 25 | +178 MB | +189 MB | +145 MB |
+| 50 | +340 MB | +360 MB | +206 MB |
+| 100 | +664 MB | +470 MB | +310 MB |
+| 150 | +840 MB | +639 MB | +425 MB |
+
+Until the limit is reached the two versions grow alike, about 7 MB for each dataset; past it, the
+write buffers stop growing and what remains is about 2 to 3.5 MB for each open database (RocksDB's own
+structures for each database and column family, and the index and filters of its files). With the
+limit the write buffers are flushed more often, into more and smaller files: in
+`TestSharedMemory` (40 databases, an 8 MB limit, far below what they hold) the writes took 7.3 s,
+against 3.9 s without a limit.
+
+The Java heap grows with the number of datasets too, as it does for TDB2: each dataset has TDB2's
+node caches, sized by its store parameters (by default 200,000 and 750,000 entries). With
+`-Xmx1g`, the server ran out of heap between 100 and 150 such datasets, with either version.
+
 ## Not measured yet
 
 - Data much larger than memory, or on slow disks. The limited-memory runs above only go as far as data

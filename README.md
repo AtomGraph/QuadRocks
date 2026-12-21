@@ -131,7 +131,7 @@ does not grow with the number of datasets open:
 - **The write buffers** (memtables) hold recent writes until they are written to files. Every
   column family has its own, up to two of 64 MB, and a database has about fifteen; a database written
   to a little and then left idle keeps what it holds. All the write buffers of the JVM are kept
-  within one limit together, by default a quarter of the block cache; set it in bytes with
+  within one limit together, by default a quarter of the block cache and at most 256 MB; set it in bytes with
   `-Dquadrocks.writeBufferSize`. Their memory is charged to the block cache, so the two together
   stay within the size of the cache. When the total is over the limit, a write flushes the database
   it writes to, and every second the databases that hold the most are flushed, down to half the

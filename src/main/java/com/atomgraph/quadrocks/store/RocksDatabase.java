@@ -84,13 +84,16 @@ public final class RocksDatabase implements AutoCloseable {
     /**
      * System property for the size in bytes of all the write buffers (memtables) of all the databases
      * of the JVM together; read when the first database is opened. The default is a quarter of the
-     * block cache. See {@link WriteBuffers}.
+     * block cache, and at most 256 MB. See {@link WriteBuffers}.
      */
     public static final String WRITE_BUFFER_PROPERTY = "quadrocks.writeBufferSize";
 
+    /** Largest default limit of the write buffers: four times the write buffer of one column family. */
+    private static final long MAX_DEFAULT_WRITE_BUFFER_BYTES = 256L * 1024 * 1024;
+
     private static synchronized WriteBufferManager writeBufferManager() {
         Cache cache = blockCache();
-        return WriteBuffers.manager(cache, blockCacheBytes / 4);
+        return WriteBuffers.manager(cache, Math.min(blockCacheBytes / 4, MAX_DEFAULT_WRITE_BUFFER_BYTES));
     }
 
     /** The size in bytes of the block cache that all databases of the JVM share. */
