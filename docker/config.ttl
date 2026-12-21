@@ -1,0 +1,23 @@
+## Licensed under the terms of http://www.apache.org/licenses/LICENSE-2.0
+
+## A Fuseki configuration with one QuadRocks dataset, at /ds.
+## Run with: --config /fuseki/config.ttl
+## The database is created on first start in /fuseki/databases/ds: mount a volume there.
+
+PREFIX fuseki:    <http://jena.apache.org/fuseki#>
+PREFIX quadrocks: <https://w3id.org/atomgraph/quadrocks#>
+
+<#service> a fuseki:Service ;
+    fuseki:name "ds" ;
+    fuseki:endpoint [ fuseki:operation fuseki:query ;  fuseki:name "sparql" ] ;
+    fuseki:endpoint [ fuseki:operation fuseki:query ;  fuseki:name "query" ] ;
+    fuseki:endpoint [ fuseki:operation fuseki:update ; fuseki:name "update" ] ;
+    fuseki:endpoint [ fuseki:operation fuseki:gsp-r ;  fuseki:name "get" ] ;
+    fuseki:endpoint [ fuseki:operation fuseki:gsp-rw ; fuseki:name "data" ] ;
+    fuseki:endpoint [ fuseki:operation fuseki:query ] ;
+    fuseki:endpoint [ fuseki:operation fuseki:update ] ;
+    fuseki:endpoint [ fuseki:operation fuseki:gsp-rw ] ;
+    fuseki:dataset <#dataset> .
+
+<#dataset> a quadrocks:Dataset ;
+    quadrocks:location "/fuseki/databases/ds" .
