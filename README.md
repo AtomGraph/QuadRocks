@@ -41,7 +41,7 @@ AtomGraph; the commits say so. What that means for trusting it:
 
     mvn install
 
-installs `com.atomgraph:quadrocks` in the local Maven repository; the latest tagged version is 0.4.0. Its Fuseki image is published to Docker Hub as `atomgraph/quadrocks-fuseki` (see [Docker](#docker)). It is not published to Maven Central.
+installs `com.atomgraph:quadrocks` in the local Maven repository; the latest tagged version is 0.4.1. Its Fuseki image is published to Docker Hub as `atomgraph/quadrocks-fuseki` (see [Docker](#docker)). It is not published to Maven Central.
 
 ## Usage
 
@@ -151,7 +151,7 @@ Fuseki image) and can replace it: the same port (3030), user (`fuseki`, uid 1000
 (`/fuseki/databases`, `/fuseki/logs`), `JAVA_OPTIONS` variable (default `-Xmx4096m -Xms4096m`), and the
 arguments after the image name are the Fuseki server's. It runs on Java 25.
 
-Tags: `latest`, the version (`0.4.0`), the minor version (`0.4`) and the major version (`0`).
+Tags: `latest`, the version (`0.4.1`), the minor version (`0.4`) and the major version (`0`).
 
 A QuadRocks dataset is configured by an assembler description, given with `--config`. The image
 contains an example, `/fuseki/config.ttl` ([docker/config.ttl](docker/config.ttl)): one dataset at
@@ -172,7 +172,7 @@ In Docker Compose:
 ```yaml
 services:
   fuseki:
-    image: atomgraph/quadrocks-fuseki:0.4.0
+    image: atomgraph/quadrocks-fuseki:0.4.1
     command: [ "--config", "config.ttl" ]
     environment:
       JAVA_OPTIONS: "-Xmx2g"
