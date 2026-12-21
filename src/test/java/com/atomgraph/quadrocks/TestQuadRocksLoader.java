@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
 
 import org.apache.jena.atlas.iterator.Iter;
 import org.apache.jena.dboe.sys.Names;
@@ -122,6 +123,54 @@ public class TestQuadRocksLoader {
             loader.finish();
             assertEquals(1000, count(dsg, "SELECT * { ?s ?p ?o }"));
             assertEquals(7, count(dsg, "SELECT DISTINCT ?o { ?s ?p ?o }"));
+        } finally {
+            QuadRocksFactory.release(dsg);
+        }
+    }
+
+    /** What another thread sees committed, while the load is in progress on this one. */
+    private static long committed(DatasetGraph dsg) {
+        return CompletableFuture.supplyAsync(() -> count(dsg, "SELECT * { ?s ?p ?o }")).join();
+    }
+
+    /** A batch ends when the bytes it holds reach the limit, however few triples that is. */
+    @Test
+    public void batchEndsAtByteLimit() {
+        DatasetGraph dsg = QuadRocksFactory.createDatasetGraph();
+        try {
+            String text = "x".repeat(10_000);
+            // Far more triples than are loaded, and room for about five of these literals.
+            StreamRDF loader = QuadRocksLoader.stream(dsg, 1_000_000, 50_000);
+            loader.start();
+            for ( int i = 0; i < 4; i++ )
+                loader.triple(Triple.create(subject(i), p, NodeFactory.createLiteralString(i + text)));
+            assertEquals(0, committed(dsg));
+            for ( int i = 4; i < 23; i++ )
+                loader.triple(Triple.create(subject(i), p, NodeFactory.createLiteralString(i + text)));
+            long seen = committed(dsg);
+            assertTrue(seen >= 15 && seen < 23, "committed during the load: " + seen);
+            loader.finish();
+            assertEquals(23, committed(dsg));
+            assertEquals(23, count(dsg, "SELECT DISTINCT ?o { ?s ?p ?o }"));
+        } finally {
+            QuadRocksFactory.release(dsg);
+        }
+    }
+
+    /** A batch ends at the number of triples given, and short terms stay far from the byte limit. */
+    @Test
+    public void batchEndsAtQuadLimit() {
+        DatasetGraph dsg = QuadRocksFactory.createDatasetGraph();
+        try {
+            StreamRDF loader = QuadRocksLoader.stream(dsg, 10, QuadRocksLoader.BATCH_BYTES);
+            loader.start();
+            for ( int i = 0; i < 25; i++ )
+                loader.triple(Triple.create(subject(i), p, subject(i + 1)));
+            assertEquals(20, committed(dsg));
+            loader.finish();
+            assertEquals(25, committed(dsg));
+            assertThrows(IllegalArgumentException.class, () -> QuadRocksLoader.stream(dsg, 0, 1));
+            assertThrows(IllegalArgumentException.class, () -> QuadRocksLoader.stream(dsg, 1, 0));
         } finally {
             QuadRocksFactory.release(dsg);
         }

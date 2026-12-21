@@ -262,6 +262,14 @@ public abstract class RocksTxn implements AutoCloseable {
      */
     public abstract void commitByIngest();
 
+    /**
+     * The bytes of the keys and values this transaction has put or deleted so far: what its
+     * uncommitted changes hold on the heap, without the overhead of the objects. Zero for a reader.
+     */
+    public long changedBytes() {
+        return 0;
+    }
+
     /** Make the changes of this transaction durable. */
     abstract void commit(WriteOptions writeOptions);
 
@@ -479,6 +487,7 @@ public abstract class RocksTxn implements AutoCloseable {
         private final Map<ColumnFamilyHandle, long[]> sequences = new IdentityHashMap<>();
 
         private boolean byIngest = false;
+        private long changedBytes = 0;
 
         // Bulk loading: entries that have been put and not yet looked at, per column family, in the
         // order they were put. An index is only written during a load, so its entries can wait here
@@ -544,6 +553,7 @@ public abstract class RocksTxn implements AutoCloseable {
         public void put(ColumnFamilyHandle cf, byte[] key, byte[] value) {
             if ( value == null )
                 value = NO_VALUE;
+            changedBytes += key.length + value.length;
             if ( byIngest ) {
                 checkOpen();
                 unsorted.computeIfAbsent(cf, x -> new ArrayList<>()).add(Map.entry(key, value));
@@ -554,7 +564,13 @@ public abstract class RocksTxn implements AutoCloseable {
         @Override
         public void delete(ColumnFamilyHandle cf, byte[] key) {
             sort(cf);
+            changedBytes += key.length;
             changesForUpdate(cf).put(key, DELETED);
+        }
+
+        @Override
+        public long changedBytes() {
+            return changedBytes;
         }
 
         @Override
