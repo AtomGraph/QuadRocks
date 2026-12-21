@@ -41,7 +41,7 @@ AtomGraph; the commits say so. What that means for trusting it:
 
     mvn install
 
-installs `com.atomgraph:quadrocks` in the local Maven repository; the latest tagged version is 0.3.0. It is not published to Maven Central.
+installs `com.atomgraph:quadrocks` in the local Maven repository; the latest tagged version is 0.4.0. Its Fuseki image is published to Docker Hub as `atomgraph/quadrocks-fuseki` (see [Docker](#docker)). It is not published to Maven Central.
 
 ## Usage
 
