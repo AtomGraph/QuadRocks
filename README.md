@@ -74,7 +74,7 @@ writes the statistics that the query optimizer uses from the next connect.
 ### Fuseki
 
 With the QuadRocks jar and `rocksdbjni` on the classpath of a Fuseki server, a dataset is configured
-by its assembler description:
+by its assembler description (the [Docker image](#docker) has both):
 
 ```turtle
 PREFIX fuseki: <http://jena.apache.org/fuseki#>
@@ -105,6 +105,79 @@ heap can not take, and at least 512 MB; set it in bytes with `-Dquadrocks.blockC
 not be much smaller than the data that queries touch. The index and Bloom filters of the stored
 files are held in memory as well, about 1.3 bytes for each stored key (a triple is four keys, a
 quad nine).
+
+## Docker
+
+`atomgraph/quadrocks-fuseki` is Apache Jena Fuseki 6.3.0 with QuadRocks on its classpath, published
+to Docker Hub for `linux/amd64` and `linux/arm64` when a version is tagged. It is built like
+[`atomgraph/fuseki`](https://github.com/AtomGraph/fuseki-docker) (Apache Jena's reduced-footprint
+Fuseki image) and can replace it: the same port (3030), user (`fuseki`, uid 1000), directories
+(`/fuseki/databases`, `/fuseki/logs`), `JAVA_OPTIONS` variable (default `-Xmx4096m -Xms4096m`), and the
+arguments after the image name are the Fuseki server's. It runs on Java 25.
+
+Tags: `latest`, the version (`0.4.0`), the minor version (`0.4`) and the major version (`0`).
+
+A QuadRocks dataset is configured by an assembler description, given with `--config`. The image
+contains an example, `/fuseki/config.ttl` ([docker/config.ttl](docker/config.ttl)): one dataset at
+`/ds`, stored in `/fuseki/databases/ds`, with the usual endpoints (`/ds/sparql`, `/ds/query`,
+`/ds/update`, `/ds/data`, `/ds/get`):
+
+    docker run --rm -p 3030:3030 -v quadrocks-data:/fuseki/databases \
+        atomgraph/quadrocks-fuseki --config config.ttl
+
+Your own configuration is mounted and named the same way:
+
+    docker run --rm -p 3030:3030 -v quadrocks-data:/fuseki/databases \
+        -v $(pwd)/config.ttl:/fuseki/my-config.ttl:ro \
+        atomgraph/quadrocks-fuseki --config my-config.ttl
+
+In Docker Compose:
+
+```yaml
+services:
+  fuseki:
+    image: atomgraph/quadrocks-fuseki:0.4.0
+    command: [ "--config", "config.ttl" ]
+    environment:
+      JAVA_OPTIONS: "-Xmx2g"
+    ports:
+      - "3030:3030"
+    volumes:
+      - data:/fuseki/databases
+volumes:
+  data:
+```
+
+RocksDB's block cache is outside the Java heap (see [Memory](#memory)): give the container more
+memory than `-Xmx`. Any other Fuseki arguments work as in `atomgraph/fuseki` (`--mem /ds`, `--tdb2
+--loc ...`, `--help`).
+
+To build the image from this source tree:
+
+    docker build -t quadrocks-fuseki .
+
+### Smoke test
+
+[docker/smoke-test.sh](docker/smoke-test.sh), run by CI on every pull request, starts the image with
+the example configuration and writes 3,000 small documents, each its own named graph of 12 triples,
+the way an application that keeps one document per graph writes them: a Graph Store `PUT` of the
+document, then a SPARQL update (its modification time, and a link to it from a container graph), one
+request at a time. It checks the counts (3,001 graphs, 42,000 quads), restarts the server, checks them
+again, and measures the database on disk. Then it does the same with `atomgraph/fuseki:6.1.0` and a
+TDB2 database, and measures that again after `tdb2.tdbcompact`.
+
+One run on one machine (an Apple silicon laptop, Docker Desktop, `-Xmx1g`):
+
+| | Time for the 6,000 requests | Size on disk |
+|---|---|---|
+| QuadRocks | 15 s | 10.2 MB |
+| TDB2, as written | 124 s | 1,427.1 MB |
+| TDB2, after compaction | | 17.2 MB |
+
+TDB2 keeps the blocks that each write transaction superseded until it is compacted, and here every
+request is a write transaction; RocksDB drops them as it compacts in the background (see
+[Compaction](#compaction)). Much of the QuadRocks size does not grow with the data: with 50 documents, the database was already
+4.7 MB (TDB2 compacted: 0.5 MB).
 
 ## Design
 
